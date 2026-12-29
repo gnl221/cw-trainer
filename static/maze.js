@@ -1,12 +1,13 @@
 /* Original procedural maze. Direction commands are separate from the maze topology. */
 (function(root){
   const directions=[{name:"North",key:"N",dx:0,dy:-1,bit:1,opposite:4},{name:"East",key:"E",dx:1,dy:0,bit:2,opposite:8},{name:"South",key:"S",dx:0,dy:1,bit:4,opposite:1},{name:"West",key:"W",dx:-1,dy:0,bit:8,opposite:2}];
+  const snakeIntervals={training:Infinity,novice:4500,intermediate:2800,expert:1600};
   class MazeGame{
-    constructor({pool,size=7,random=Math.random}){
-      if(![7,9,11].includes(size))throw new Error("Choose a valid maze size.");
+    constructor({pool,size=7,difficulty="training",wpm=20,round=1,random=Math.random}){
+      if(!Number.isInteger(size)||size<7||size>21||size%2!==1||!Object.hasOwn(snakeIntervals,difficulty))throw new Error("Choose a valid maze size.");
       this.pool=[...new Set(pool)];if(!this.pool.length)throw new Error("Select a character pool.");
       this.extra=[];for(const c of "ETIMAN")if(this.pool.length<4&&!this.pool.includes(c)){this.pool.push(c);this.extra.push(c);}
-      this.size=size;this.random=random;this.status="running";this.moves=0;this.misses=0;
+      this.size=size;this.round=round;this.difficulty=difficulty;this.snakeInterval=snakeIntervals[difficulty]*Math.max(1,20/wpm);this.snake=null;this.snakeElapsed=0;this.history=[0];this.random=random;this.status="running";this.moves=0;this.misses=0;
       this.cells=Array(size*size).fill(15);this.position=0;this.exit=this.cells.length-1;this.visited=new Set([0]);
       this.generate();this.remap();
     }
@@ -37,13 +38,55 @@
       }
       this.mapping=Object.fromEntries(directions.map((d,i)=>[d.key,labels[i]]));
     }
+    miss(message){
+      this.misses++;
+      const steps=Math.min(5,this.history.length-1);
+      this.history.splice(this.history.length-steps,steps);
+      this.position=this.history.at(-1);
+      return this.caught()||{kind:"miss",message:message+" Penalty: back "+steps+" move"+(steps===1?"":"s")+"."};
+    }
+    caught(){
+      if(this.snake!==null&&this.position===this.snake){
+        this.status="lost";return {kind:"miss",message:"The snake caught you! Game over."};
+      }
+      return null;
+    }
+    // Find the next legal cell towards the player; walls apply to the snake too.
+    nextSnakeCell(){
+      const queue=[this.snake],parent=new Map([[this.snake,null]]);
+      for(let i=0;i<queue.length;i++){
+        const cell=queue[i];if(cell===this.position)break;
+        for(const d of directions){
+          const next=this.neighbor(cell,d);
+          if(next!==null&&!(this.cells[cell]&d.bit)&&!parent.has(next)){
+            parent.set(next,cell);queue.push(next);
+          }
+        }
+      }
+      let next=this.position;
+      if(!parent.has(next)||next===this.snake)return this.snake;
+      while(parent.get(next)!==this.snake)next=parent.get(next);
+      return next;
+    }
+    advance(ms){
+      if(this.status!=="running"||this.snake===null||!Number.isFinite(ms)||ms<=0)return null;
+      this.snakeElapsed+=ms;
+      while(this.snakeElapsed>=this.snakeInterval){
+        this.snakeElapsed-=this.snakeInterval;
+        this.snake=this.nextSnakeCell();
+        const caught=this.caught();if(caught)return caught;
+      }
+      return null;
+    }
     command(character){
       if(this.status!=="running")return {kind:"inactive"};
       const dir=directions.find(d=>this.mapping[d.key]===character);
-      if(!dir){this.misses++;return {kind:"miss",message:"Unknown movement character. Check the direction legend."};}
+      if(!dir)return this.miss("Unknown movement character.");
       const next=this.neighbor(this.position,dir);
-      if(next===null||(this.cells[this.position]&dir.bit)){this.misses++;return {kind:"miss",message:"A wall blocks "+dir.name.toLowerCase()+". Try a different direction."};}
-      this.position=next;this.visited.add(next);this.moves++;
+      if(next===null||(this.cells[this.position]&dir.bit))return this.miss("A wall blocks "+dir.name.toLowerCase()+".");
+      this.position=next;this.history.push(next);this.visited.add(next);this.moves++;
+      if(this.moves===3&&this.difficulty!=="training")this.snake=0;
+      const caught=this.caught();if(caught)return caught;
       if(next===this.exit){this.status="won";return {kind:"win",message:"Exit reached in "+this.moves+" moves!"};}
       if(this.moves%5===0){this.remap();return {kind:"hit",message:"Direction codes changed. Check the new legend."};}
       return {kind:"move",message:"Moved "+dir.name.toLowerCase()+"."};
@@ -52,5 +95,5 @@
     resume(){if(this.status==="paused")this.status="running";}
   }
   root.MazeGame=MazeGame;root.mazeDirections=directions;
-  if(typeof module!=="undefined")module.exports={MazeGame,directions};
+  if(typeof module!=="undefined")module.exports={MazeGame,directions,snakeIntervals};
 })(typeof window!=="undefined"?window:globalThis);

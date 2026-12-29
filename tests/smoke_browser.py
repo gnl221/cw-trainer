@@ -258,7 +258,15 @@ with sync_playwright() as p:
         game_key(char)
         expect(page.locator("#game-score")).to_have_text(f"{score} / 10",timeout=3000)
     expect(page.locator("#game-command")).to_have_text("Victory")
-    expect(page.locator("#game-start")).to_have_text("Play again")
+    expect(page.locator("#victory-dialog")).to_be_visible()
+    expect(page.locator("#victory-next")).to_contain_text("6 columns")
+    page.keyboard.down("BracketLeft")
+    expect(page.locator("#victory-dialog")).to_be_visible()
+    page.keyboard.up("BracketLeft")
+    expect(page.locator("#victory-dialog")).not_to_be_visible()
+    expect(page.locator("#game-round")).to_have_text("2")
+    expect(page.locator(".game-lane[data-column]")).to_have_count(6)
+    expect(page.locator("#game-buffer")).to_have_text("—")
     page.locator("#close-game").click()
     expect(page.locator("#game-dialog")).not_to_be_visible()
     # Game activity must not change lesson statistics.
@@ -422,10 +430,29 @@ with sync_playwright() as p:
     }""")
     game_key(char)
     expect(page.locator(".river-frog")).to_have_attribute("data-row","1")
+    back=page.locator(".river-spot.backward").first.get_attribute("data-char")
+    assert back not in page.locator(".river-spot.reachable").evaluate_all("(nodes)=>nodes.map(n=>n.dataset.char)")
+    game_key(back)
+    expect(page.locator(".river-frog")).to_have_attribute("data-row","0")
     game_key("?")
     expect(page.locator("#adventure-status")).to_contain_text("Back to the starting bank")
     expect(page.locator(".river-frog")).to_have_attribute("data-row","0")
-    page.locator("#close-adventure").click()
+    # Cross using closest highlighted destinations, including five safe bank spots.
+    expect(page.locator(".river-bank").last.locator(".river-bank-spot")).to_have_count(5)
+    rows=page.locator(".river-lane").count()
+    for row in range(1,rows+2):
+        page.locator(".river-spot.reachable").first.wait_for()
+        char=page.evaluate("""() => {
+            const frog=document.querySelector('.river-frog').getBoundingClientRect();
+            return [...document.querySelectorAll('.river-spot.reachable')].sort((a,b)=>
+                Math.abs(a.getBoundingClientRect().x-frog.x)-Math.abs(b.getBoundingClientRect().x-frog.x))[0].dataset.char;
+        }""")
+        game_key(char)
+        expect(page.locator(".river-frog")).to_have_attribute("data-row",str(row))
+    expect(page.locator("#victory-dialog")).to_be_visible()
+    tap("-","BracketLeft","BracketRight")
+    expect(page.locator("#adventure-dialog")).not_to_be_visible()
+    expect(page.locator("#victory-dialog")).not_to_be_visible()
 
     # Maze: move five times using the visible legend, then verify rotation.
     page.locator("#open-maze").click()
@@ -442,6 +469,49 @@ with sync_playwright() as p:
     expect(page.locator("#adventure-status")).to_contain_text("Direction codes changed")
     for d in "NESW":
         assert page.locator(f'[data-direction="{d}"] strong').inner_text()!=old[d]
+    game_key("?")
+    expect(page.locator(".maze-cell.player")).to_have_attribute("data-cell","0")
+    expect(page.locator("#adventure-status")).to_contain_text("back 5 moves")
+    # Solve actual generated maze via visible walls to verify the victory modal.
+    path=page.evaluate("""() => {
+        const cells=[...document.querySelectorAll('.maze-cell')], n=Math.sqrt(cells.length);
+        const queue=[[0,[]]],seen=new Set([0]);
+        for(let i=0;i<queue.length;i++){
+            const [index,path]=queue[i];if(index===cells.length-1)return path;
+            for(const [d,delta,wall] of [['N',-n,'wall-n'],['E',1,'wall-e'],['S',n,'wall-s'],['W',-1,'wall-w']]){
+                const next=index+delta;if(!cells[index].classList.contains(wall)&&!seen.has(next)){
+                    seen.add(next);queue.push([next,[...path,d]]);
+                }
+            }
+        }
+    }""")
+    for d in path:
+        game_key(page.locator(f'[data-direction="{d}"] strong').inner_text())
+        page.wait_for_function("document.getElementById('adventure-buffer').textContent==='—'")
+    expect(page.locator("#victory-dialog")).to_be_visible()
+    expect(page.locator("#victory-next")).to_contain_text("9 × 9")
+    tap(".","BracketLeft","BracketRight")
+    expect(page.locator(".maze-cell")).to_have_count(81)
+    expect(page.locator("#adventure-buffer")).to_have_text("—")
+    page.locator("#close-adventure").click()
+    # Actual snake start, movement and pause in a new novice maze.
+    page.locator("#open-maze").click()
+    page.locator("#maze-difficulty").select_option("novice")
+    page.locator("#adventure-start").click()
+    expect(page.locator(".maze-cell.player")).to_have_attribute("data-cell","0")
+    for i in range(3):
+        current=page.locator(".maze-cell.player")
+        index=int(current.get_attribute("data-cell"))
+        classes=current.get_attribute("class")
+        d,delta=next((d,delta) for d,delta,wall in [("N",-7,"wall-n"),("E",1,"wall-e"),("S",7,"wall-s"),("W",-1,"wall-w")] if wall not in classes)
+        game_key(page.locator(f'[data-direction="{d}"] strong').inner_text())
+        expect(page.locator(".maze-cell.player")).to_have_attribute("data-cell",str(index+delta))
+    expect(page.locator(".maze-cell.snake")).to_have_attribute("data-cell","0")
+    page.locator("#adventure-pause").click()
+    page.wait_for_timeout(200)
+    expect(page.locator(".maze-cell.snake")).to_have_attribute("data-cell","0")
+    page.locator("#adventure-pause").click()
+    expect(page.locator(".maze-cell.snake")).not_to_have_attribute("data-cell","0",timeout=7000)
     page.locator("#close-adventure").click()
     assert page.request.get(ROOT+"/api/profiles/"+pid).json()["stats"]==stats_before_games
     page.set_viewport_size({"width":390,"height":844})
@@ -460,5 +530,5 @@ with sync_playwright() as p:
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, river hop, maze remapping, mobile layout.")
+    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, paddle victory continuation/cancel, river backward and finish bank, maze rewind/size progression/snake, mobile layout.")
     browser.close()

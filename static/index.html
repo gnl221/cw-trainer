@@ -4,17 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.5.0">
-<script src="/static/keyer.js?v=0.5.0" defer></script>
-<script src="/static/timing.js?v=0.5.0" defer></script>
-<script src="/static/trainer.js?v=0.5.0" defer></script>
-<script src="/static/invaders.js?v=0.5.0" defer></script>
-<script src="/static/game-ui.js?v=0.5.0" defer></script>
-<script src="/static/free-send.js?v=0.5.0" defer></script>
-<script src="/static/paddle-test.js?v=0.5.0" defer></script>
-<script src="/static/river.js?v=0.5.0" defer></script>
-<script src="/static/maze.js?v=0.5.0" defer></script>
-<script src="/static/adventure-ui.js?v=0.5.0" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.6.0">
+<script src="/static/keyer.js?v=0.6.0" defer></script>
+<script src="/static/timing.js?v=0.6.0" defer></script>
+<script src="/static/trainer.js?v=0.6.0" defer></script>
+<script src="/static/invaders.js?v=0.6.0" defer></script>
+<script src="/static/victory.js?v=0.6.0" defer></script>
+<script src="/static/game-ui.js?v=0.6.0" defer></script>
+<script src="/static/free-send.js?v=0.6.0" defer></script>
+<script src="/static/paddle-test.js?v=0.6.0" defer></script>
+<script src="/static/river.js?v=0.6.0" defer></script>
+<script src="/static/maze.js?v=0.6.0" defer></script>
+<script src="/static/adventure-ui.js?v=0.6.0" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -105,7 +106,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.5.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.6.0 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -121,7 +122,7 @@
     <button id="game-start" class="primary">Start game</button><button id="game-pause" class="secondary" disabled>Pause</button>
   </div>
   <p id="game-pool" class="game-pool muted"></p>
-  <div class="game-hud"><div><small>Eliminated</small><strong id="game-score">0 / 50</strong></div><div><small>Command</small><strong id="game-command">Select column</strong></div><div><small>Ship position</small><strong id="game-selected">—</strong></div><div><small>Misses</small><strong id="game-misses">0</strong></div></div>
+  <div class="game-hud"><div><small>Eliminated</small><strong id="game-score">0 / 50</strong></div><div><small>Command</small><strong id="game-command">Select column</strong></div><div><small>Ship position</small><strong id="game-selected">—</strong></div><div><small>Misses</small><strong id="game-misses">0</strong></div><div><small>Round</small><strong id="game-round">1</strong></div><div><small>Speed</small><strong id="game-speed">1.00×</strong></div></div>
   <div id="game-field" class="game-field" role="group" aria-label="Invader columns"></div>
   <div id="game-status" class="game-status" role="status">Ready to launch.</div>
   <div class="game-input"><div class="morse-buffer" id="game-buffer">—</div><div class="paddles">
@@ -155,6 +156,7 @@
     <label id="river-levels-label">Crossings <select id="river-levels"><option>1</option><option>3</option><option selected>5</option></select></label>
     <label id="river-difficulty-label">Current <select id="river-difficulty"><option value="relaxed" selected>Relaxed</option><option value="normal">Standard</option><option value="fast">Fast</option></select></label>
     <label id="river-lateral-label"><input id="river-lateral" type="checkbox" checked> Left / right commands</label>
+    <label id="maze-difficulty-label" hidden>Difficulty <select id="maze-difficulty"><option value="training" selected>Training · no snake</option><option value="novice">Novice · slow snake</option><option value="intermediate">Intermediate · medium snake</option><option value="expert">Expert · fast snake</option></select></label>
     <label id="maze-size-label" hidden>Maze size <select id="maze-size"><option selected>7</option><option>9</option><option>11</option></select></label>
     <button id="adventure-start" class="primary">Start game</button><button id="adventure-pause" class="secondary" disabled>Pause</button>
   </div>
@@ -167,6 +169,20 @@
     <button id="adventure-dah" class="paddle"><strong>−</strong><span id="adventure-dah-label">Right Ctrl</span></button>
   </div><div class="small-controls"><button id="adventure-clear" class="text-btn">Clear</button><button id="adventure-submit" class="text-btn">Submit (Space / Enter)</button></div></div>
   <p class="hint" id="adventure-help"></p>
+</dialog>
+<dialog id="victory-dialog" class="victory-dialog" aria-labelledby="victory-title">
+  <div id="victory-confetti" class="victory-confetti" aria-hidden="true"></div>
+  <div class="victory-content">
+    <div class="victory-mark" aria-hidden="true">★</div>
+    <h2 id="victory-title">Victory!</h2>
+    <p id="victory-message"></p>
+    <p id="victory-next" class="muted"></p>
+    <div class="victory-actions">
+      <button id="victory-continue" class="primary" autofocus><b>Continue</b><span id="victory-dit">Dit ·</span></button>
+      <button id="victory-cancel" class="secondary"><b>Cancel</b><span id="victory-dah">Dah −</span></button>
+    </div>
+    <p id="victory-hint" class="hint">No submit needed.</p>
+  </div>
 </dialog>
 </body>
 </html>

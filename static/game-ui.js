@@ -1,7 +1,7 @@
 "use strict";
 (function(){
   const dialog=$("game-dialog"), field=$("game-field");
-  let game=null, config=null, pool="", frame=null, lastFrame=null, starting=false;
+  let game=null, config=null, pool="", round=1, frame=null, lastFrame=null, starting=false;
   let buffer="", timer=null, queuedSubmit=false, reverse={};
   const columns=new Map(), sprites=new Map();let dock=null;
   const inputIds=["game-dit","game-dah","game-clear","game-submit"];
@@ -32,7 +32,7 @@
       stripe.classList.remove("shot");void stripe.offsetWidth;stripe.classList.add("shot");
     }
     render();
-    if(game.status==="won")finish();
+    if(game.status==="won"){finish();victory();}
   }
   function requestSubmit(){
     if(!isRunning()||!buffer||queuedSubmit||keyer.straightDown)return;
@@ -70,7 +70,8 @@
   }
   function buildField(){
     columns.clear();sprites.clear();field.replaceChildren();
-    const lanes=game?.columns||[...pool].slice(0,5).map((label,id)=>({label,id}));
+    const preview=[...new Set([...pool,..."ETIMANSOUR"])].slice(0,5);
+    const lanes=game?.columns||preview.map((label,id)=>({label,id}));
     field.style.gridTemplateColumns="repeat("+Math.max(lanes.length,1)+",minmax(0,1fr)) minmax(48px,.65fr)";
     for(const {id,label:c} of lanes){
       const lane=document.createElement("div");lane.className="game-lane";lane.dataset.column=c;
@@ -90,6 +91,7 @@
   function render(){
     if(!game)return;
     text("game-score",game.score+" / "+game.goal);
+    text("game-round",game.round);text("game-speed",InvadersGame.progression(game.round).multiplier.toFixed(2)+"×");
     text("game-selected",game.ship===null?"Dock":game.columns[game.ship].label);
     text("game-command",game.status==="won"?"Victory":game.status==="lost"?"Game over":game.status==="paused"?"Paused":game.selected===null?"Select column":"Fire");
     text("game-misses",game.misses);
@@ -127,6 +129,12 @@
   function finish(){
     stopFrame();clearInput();stopAudio();configureControls();
   }
+  function victory(){
+    const next=InvadersGame.progression(game.round+1);
+    gameVictory.open({config,message:"Round "+game.round+" complete · "+game.goal+" invaders eliminated.",
+      next:"Next: "+next.columns+" columns · "+next.multiplier.toFixed(2)+"× speed.",
+      continueGame:()=>{round++;startGame(true);},cancelGame:()=>dialog.close()});
+  }
   function pause(){
     if(!isRunning())return;
     game.pause();stopFrame();cancelTimer();keyer.suspend();unpress();stopAudio();render();
@@ -139,13 +147,15 @@
     keyer.resume();if(!keyer.busy){if(queuedSubmit)commit();else scheduleSubmit();}
     if(isRunning())frame=requestAnimationFrame(loop);
   }
-  async function startGame(){
+  async function startGame(continuing=false){
     if(!dialog.open||isActive()||starting||!pool)return;
     starting=true;configureControls();
     try{
       await audioReady();if(!dialog.open)return;
       stopAudio();clearInput();stopFrame();
-      game=new InvadersGame({pool,goal:Number($("game-goal").value),difficulty:$("game-difficulty").value,wpm:config.wpm});
+      if(continuing!==true)round=1;
+      game=new InvadersGame({pool,round,goal:Number($("game-goal").value),difficulty:$("game-difficulty").value,wpm:config.wpm});
+      text("game-pool","Invader pool: "+[...pool].join("  ")+" · "+config.wpm+" WPM"+(game.extra.length?" · Extra column codes: "+game.extra.join("  "):""));
       buildField();render();status("MOVE — key a column. An empty column stays in move mode.");
       document.activeElement?.blur();frame=requestAnimationFrame(loop);
     }catch(e){status(e.message,"miss");}
@@ -154,12 +164,12 @@
   $("open-game").addEventListener("click",()=>{
     if(!profile||!["idle","complete"].includes(phase))return;
     cancelMapping();stopAudio();clearInput();
-    config=settingValues();pool=poolFor();game=null;
+    config=settingValues();pool=poolFor();game=null;round=1;
     reverse=Object.fromEntries(Object.entries(course.morse).map(([c,pattern])=>[pattern,c]));
     text("game-pool",pool?"Character pool: "+[...pool].join("  ")+" · "+config.wpm+" WPM":"No characters selected. Change your training pool first.");
     configureKeyButtons("game-dit","game-dah","game-dit-symbol","game-dit-label","game-dah-label",config);
     text("game-help",keyingNames[config.keying_mode]+" · "+(config.auto_submit?"Auto-submit after "+config.gap_ms+" ms, or press Space / Enter.":"Press Space or Enter after each character.")+" Game results do not affect lesson statistics.");
-    text("game-score","0 / "+$("game-goal").value);text("game-command","Select column");text("game-selected","Dock");text("game-misses","0");
+    text("game-score","0 / "+$("game-goal").value);text("game-command","Select column");text("game-selected","Dock");text("game-misses","0");text("game-round","1");text("game-speed","1.00×");
     buildField();status("Ready to launch.");dialog.showModal();configureControls();
   });
   $("game-goal").addEventListener("change",()=>{if(!isActive())text("game-score","0 / "+$("game-goal").value);});

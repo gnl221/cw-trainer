@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.5.0 alpha** — improved Morse Invaders, River Hop and CW Labyrinth.
+**v0.6.0 alpha** — hands-free victories, progressive game difficulty, backward river jumps and a maze snake.
 
 ## Features
 
@@ -267,44 +267,74 @@ WPM; disable adaptive practice to return to normal graded lessons.
 ## Morse Invaders
 
 Select a character pool and category filters in Training setup, then open
-**Morse Invaders**. Up to five lanes have unique column labels. Key a column
-to move; if it has an invader, key its lowest invader to fire. An empty column
-still moves your ship but skips the fire phase. Any invalid column or incorrect
-shot sends the ship to the dock on the right, restores move mode, and counts a miss.
-After every two kills in a physical lane, its label changes to an unused pool
-character (or swaps with another lane if every pool character is in use).
-A one-character pool cannot rotate. Existing invaders stay in their physical lanes.
+**Morse Invaders**. Start with five uniquely labeled columns. Key a column
+to move; if it has an invader, key its lowest invader to fire. Empty columns
+skip firing. Any invalid column or incorrect shot sends the ship to the dock.
+After every two kills in a physical lane, its label changes to an unused
+column-pool character (or swaps with another lane if all are in use).
+Existing invaders stay in their physical lanes. Small practice pools are
+supplemented with easy, explicitly listed column codes; invader targets
+still use only the selected practice pool.
 
 Eliminate the chosen target (default 50) before an invader reaches the defense
-line. The game supports configurable difficulty, pause, and all keying methods.
+line. Continuing after a win adds one column (5, 6, 7, 8), then returns to
+five columns and increases descent and spawn speed by 20% per tier (up to 4×).
+A new game after a loss starts over at round one.
 
 ## River Hop
 
-An original river crossing challenge. Moving logs have labeled landing spots;
-only the next row's spots within jumping distance are highlighted. Key a
-highlighted character to jump to the nearest reachable matching spot.
-Incorrect or out-of-range characters send the frog back to the start.
-The current carries the frog along with its log; falling off the edge resets
-the crossing. Key the finish-bank character after the last row. Select 1, 3 or 5
-crossings; later levels have faster currents and shorter jumping reach.
-Optional lateral commands start with E/T and become longer on later levels.
-They are reserved independently from normal landing labels. A lateral hop
-without a reachable spot also returns the frog to the starting bank.
-Current speeds scale down at lower configured WPM.
+Moving logs have labeled landing spots. Green highlights indicate reachable
+forward jumps, and blue highlights indicate reachable backward jumps. The
+three repeating sets of row labels ensure forward and backward commands
+never overlap. Key a highlighted character to jump to the closest matching
+spot. Five safe landing spots span each bank. Incorrect or too-distant
+commands reset the frog; the current can also carry it off the edge.
+Optional lateral commands start with E/T and become more complex with level.
+Reserved lateral commands cannot also be landing codes. Small pools may
+receive easy supplementary landing codes, listed above the game.
+Choose 1, 3 or 5 crossings; continuing after each crossing advances the level,
+and continuing beyond the selected goal extends it by another batch. Currents
+get faster (up to 2.8×) and reach shrinks with level; slower WPM slows currents.
 
 ## CW Labyrinth
 
-Find the exit of an original procedurally generated maze (7, 9 or 11 cells
-per side). Key the character next to a direction in the legend. Wrong codes or
-blocked directions count misses without moving. All four direction bindings
-change after every five successful moves. If your practice pool has fewer
-than four characters, easy extra command characters are listed and added.
-The maze engine keeps movement commands separate from topology for future
-adventure/RPG extensions.
+Find the exit of an original procedurally generated maze (initial size 7, 9
+or 11 cells per side). Key the character next to a direction in the legend.
+Unknown codes and blocked directions cause a penalty: retrace up to five
+successful moves (or return to the starting tile if fewer than five).
+The four direction bindings change after every five successful moves;
+penalty steps don't count towards that total. Small character pools are
+supplemented to four distinct direction codes. Consecutive wins add two
+cells per side, up to 21×21. Starting again after a loss resets the size.
 
-All three games use the saved keying mode, paddle bindings, WPM, sidetone,
-manual/auto submission, and pause on loss of focus. Game results are temporary
-and do not alter lesson progress or statistics.
+Difficulty controls the snake, which appears at the entrance after three
+successful moves and follows legal passages toward the player. A collision
+ends the game, including when a penalty or backward move lands on the snake.
+
+| Difficulty | Snake movement at 20 WPM |
+|---|---|
+| Training | No snake |
+| Novice | One cell every 4.5 seconds |
+| Intermediate | One cell every 2.8 seconds |
+| Expert | One cell every 1.6 seconds |
+
+At lower WPM these intervals scale up. Pausing or losing focus freezes the
+snake. The maze engine separates commands from topology for future adventure
+and RPG extensions.
+
+## Hands-free victories
+
+All three games show a victory popup with confetti. Key a single dit to
+continue, or a single dah to cancel and return to training. No Space or
+Enter submission is required. In straight-key mode, short and long presses
+of the configured straight key select the two options. Existing paddle
+holds must be released before making a new choice; the selection does not
+carry into the next round. Mouse buttons also work. Reduced-motion settings
+disable the confetti animation.
+
+All games use the saved keying mode, bindings, WPM, sidetone, manual/auto
+submission, and pause on loss of focus. Game results are temporary and do
+not alter lesson progress or statistics.
 
 ## Tests
 

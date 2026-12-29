@@ -4,19 +4,28 @@
     relaxed:{descent:48000,spawn:7600},normal:{descent:34000,spawn:5400},fast:{descent:23000,spawn:3600}
   };
   class InvadersGame {
-    constructor({pool,goal=50,difficulty="normal",wpm=20,random=Math.random}){
+    constructor({pool,goal=50,difficulty="normal",wpm=20,round=1,random=Math.random}){
       this.pool=[...new Set(pool)];
       if(!this.pool.length||!Number.isInteger(goal)||goal<1||!difficulties[difficulty])
         throw new Error("Choose a character pool, goal and difficulty.");
-      this.random=random;this.goal=goal;
+      this.random=random;this.goal=goal;this.round=round;
+      const progression=InvadersGame.progression(round);
+      this.columnPool=[...this.pool];this.extra=[];
+      for(const c of "ETIMANSOURWDKG")if(this.columnPool.length<progression.columns&&!this.columnPool.includes(c)){this.columnPool.push(c);this.extra.push(c);}
       const scale=Math.max(1,20/wpm),speed=difficulties[difficulty];
-      this.descent=speed.descent*scale;this.interval=speed.spawn*scale;
-      const labels=[...this.pool];
+      this.speedTier=progression.speedTier;
+      this.descent=speed.descent*scale/progression.multiplier;this.interval=speed.spawn*scale/progression.multiplier;
+      const labels=[...this.columnPool];
       for(let i=labels.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[labels[i],labels[j]]=[labels[j],labels[i]];}
-      this.columns=labels.slice(0,5).map((label,id)=>({id,label,kills:0}));
+      this.columns=labels.slice(0,progression.columns).map((label,id)=>({id,label,kills:0}));
       this.score=0;this.misses=0;this.spawned=0;this.enemies=[];
       this.selected=null;this.ship=null;this.status="running";this.untilSpawn=this.interval;
       this.spawn();
+    }
+    static progression(round){
+      if(!Number.isInteger(round)||round<1)throw new Error("Invalid round.");
+      const speedTier=Math.floor((round-1)/4);
+      return {columns:5+(round-1)%4,speedTier,multiplier: Math.min(4,1.2**speedTier)};
     }
     pick(values){return values[Math.floor(this.random()*values.length)];}
     spawn(){
@@ -42,7 +51,7 @@
     }
     rotate(id){
       const lane=this.columns[id],old=lane.label;
-      const spare=this.pool.filter(c=>!this.columns.some(l=>l.label===c));
+      const spare=this.columnPool.filter(c=>!this.columns.some(l=>l.label===c));
       if(spare.length)lane.label=this.pick(spare);
       else if(this.columns.length>1){
         const other=this.pick(this.columns.filter(l=>l.id!==id));

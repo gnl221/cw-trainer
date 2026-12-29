@@ -67,3 +67,63 @@ test("maze changes every direction after five successful moves; errors don't cou
   for(const d of directions)assert.notEqual(g.mapping[d.key],old[d.key]);
   assert.equal(g.moves,5);g.pause();assert.equal(g.command(g.mapping.N).kind,"inactive");g.resume();
 });
+
+test("river forward and backward codes never overlap, including small pools and banks",()=>{
+  for(const pool of ["M","ET","MK","ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"]){
+    const g=new RiverGame({pool,random:()=>.5});
+    for(let row=1;row<=g.rows;row++){
+      g.row=row;g.x=.5;
+      const forward=g.spots(row+1),back=g.spots(row-1);
+      assert.ok(forward.length&&back.length);
+      assert.ok(forward.every(a=>back.every(b=>a.char!==b.char)));
+      assert.ok(g.reachable().every(a=>g.backward().every(b=>a.char!==b.char)));
+    }
+    g.resetFrog();g.command(g.reachable()[0].char);
+    const backward=g.backward()[0];assert.ok(backward);
+    assert.equal(g.command(backward.char).kind,"hit");assert.equal(g.row,0);assert.equal(g.falls,0);assert.equal(g.riding,null);
+    assert.equal(g.spots(g.rows+1).length,5);
+    for(const x of [.035,.25,.5,.75,.965]){
+      g.row=g.rows;g.x=x;assert.ok(g.reachable().length);
+    }
+  }
+});
+test("river continues beyond configured crossing count",()=>{
+  const g=new RiverGame({pool:"MK",levels:1,random:()=>.5});
+  for(let i=0;i<=g.rows;i++)g.command(g.reachable()[0].char);
+  assert.equal(g.status,"won");assert.ok(g.nextLevel());assert.equal(g.level,2);assert.equal(g.levels,2);assert.equal(g.row,0);
+});
+test("maze invalid commands and blocked walls rewind five path steps, not move count",()=>{
+  const g=new MazeGame({pool:"MK",random:()=>.25});
+  const path=solve(g);assert.ok(path.length>7);
+  for(const d of path.slice(0,7))g.command(g.mapping[d.key]);
+  const target=g.history[2],old={...g.mapping};
+  assert.equal(g.command("?").kind,"miss");assert.equal(g.position,target);assert.equal(g.history.length,3);assert.equal(g.moves,7);assert.deepEqual(g.mapping,old);
+  const wall=directions.find(d=>g.cells[g.position]&d.bit);
+  assert.equal(g.command(g.mapping[wall.key]).kind,"miss");assert.equal(g.position,0);assert.equal(g.history.length,1);
+  g.command("?");assert.equal(g.position,0);
+});
+test("maze snake begins on third successful move, obeys walls, pauses and catches",()=>{
+  for(const difficulty of ["training","novice","intermediate","expert"]){
+    const g=new MazeGame({pool:"MK",difficulty,random:()=>.25});
+    const path=solve(g);
+    for(const d of path.slice(0,2))g.command(g.mapping[d.key]);
+    assert.equal(g.snake,null);g.advance(100000);assert.equal(g.snake,null);
+    g.command(g.mapping[path[2].key]);
+    if(difficulty==="training"){assert.equal(g.snake,null);continue;}
+    assert.equal(g.snake,0);g.pause();g.advance(g.snakeInterval*2);assert.equal(g.snake,0);g.resume();
+    g.advance(g.snakeInterval-1);assert.equal(g.snake,0);g.advance(1);
+    assert.equal(g.snake,g.history[1]);assert.equal(g.status,"running");
+    const result=g.advance(g.snakeInterval*2);assert.equal(result.kind,"miss");assert.equal(g.status,"lost");assert.equal(g.snake,g.position);
+  }
+});
+test("maze penalty can land on snake; snake speed scales with difficulty and WPM",()=>{
+  const g=new MazeGame({pool:"MK",difficulty:"expert",random:()=>.25});
+  for(const d of solve(g).slice(0,3))g.command(g.mapping[d.key]);
+  assert.equal(g.command("?").kind,"miss");assert.equal(g.status,"lost");
+  const novice=new MazeGame({pool:"MK",difficulty:"novice"});
+  const medium=new MazeGame({pool:"MK",difficulty:"intermediate"});
+  const slowWpm=new MazeGame({pool:"MK",difficulty:"expert",wpm:10});
+  assert.ok(novice.snakeInterval>medium.snakeInterval&&medium.snakeInterval>g.snakeInterval);
+  assert.equal(slowWpm.snakeInterval,g.snakeInterval*2);
+  assert.equal(new MazeGame({pool:"MK",size:21}).cells.length,441);
+});

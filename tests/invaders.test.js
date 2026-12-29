@@ -46,20 +46,32 @@ test("each physical lane rotates after its own second kill, preserving enemies a
   assert.equal(new Set(g.columns.map(c=>c.label)).size,g.columns.length);
   assert.equal(g.ship,0);assert.equal(g.selected,null);assert.equal(lane.kills,2);
 });
-test("rotating a full pool swaps labels, but single-character pools can only retain the label",()=>{
+test("small pools supplement only column codes and rotate full column pool",()=>{
   const g=new InvadersGame({pool:"MK",random:()=>0});
   const prev=g.columns.map(c=>c.label);
-  assert.equal(g.rotate(0),true);assert.deepEqual(g.columns.map(c=>c.label),prev.reverse());
-  const solo=new InvadersGame({pool:"M"});assert.equal(solo.rotate(0),false);
+  assert.equal(g.columns.length,5);assert.equal(g.extra.length,3);
+  assert.equal(g.rotate(0),true);assert.notEqual(g.columns[0].label,prev[0]);
+  assert.deepEqual(g.columns.map(c=>c.label).sort(),prev.sort());
+  const solo=new InvadersGame({pool:"M"});
+  assert.equal(solo.columns.length,5);assert.equal(solo.enemies[0].character,"M");
 });
 test("fires at lowest invader in selected column",()=>{
   const g=new InvadersGame({pool:"A",random:()=>0});
   g.advance(g.interval*2);
-  assert.equal(g.enemies.length,2);
-  const lowest=g.enemies[0],other=g.enemies[1];
-  g.command("A");assert.equal(g.target().id,lowest.id);
+  const column=g.enemies[0].column;
+  const lowest=g.enemies[0],other=g.enemies.find(e=>e.column===column&&e!==lowest);
+  assert.ok(other);
+  g.command(g.columns[column].label);assert.equal(g.target().id,lowest.id);
   assert.equal(g.command("A").kind,"hit");
-  assert.equal(g.enemies[0].id,other.id);
+  assert.ok(g.enemies.some(e=>e.id===other.id));assert.ok(!g.enemies.some(e=>e.id===lowest.id));
+});
+test("wins grow columns from five through eight, then increase speed and repeat",()=>{
+  const games=Array.from({length:9},(_,i)=>new InvadersGame({pool:"MK",round:i+1,random:()=>.5}));
+  assert.deepEqual(games.map(g=>g.columns.length),[5,6,7,8,5,6,7,8,5]);
+  assert.equal(games[0].descent,games[3].descent);
+  assert.ok(games[4].descent<games[3].descent);
+  assert.ok(games[8].interval<games[4].interval);
+  for(const g of games){assert.equal(new Set(g.columns.map(c=>c.label)).size,g.columns.length);assert.ok(g.pool.includes(g.enemies[0].character));}
 });
 test("descent, spawn limits, pause and loss",()=>{
   const g=new InvadersGame({pool:"AB",goal:2,random:()=>0});

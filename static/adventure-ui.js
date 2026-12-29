@@ -17,7 +17,7 @@
     if(!running()||!buffer)return;
     const character=reverse[buffer]||null;clearInput();
     const result=game.command(character);status(result.message||"",result.kind);render();
-    if(!running())finish();
+    if(!running()){finish();if(["won","level_complete"].includes(game.status))victory();}
   }
   function submit(){
     if(!running()||!buffer||queuedSubmit||keyer.straightDown)return;
@@ -43,7 +43,7 @@
     const busy=active()||starting; $("adventure-start").disabled=busy||!pool;
     text("adventure-start",game?.status==="level_complete"?"Next level":game?.status==="won"?"Play again":"Start game");
     $("adventure-pause").disabled=!active();text("adventure-pause",game?.status==="paused"?"Resume":"Pause");
-    for(const id of ["river-levels","river-difficulty","river-lateral","maze-size"])$(id).disabled=busy||game?.status==="level_complete";
+    for(const id of ["river-levels","river-difficulty","river-lateral","maze-size","maze-difficulty"])$(id).disabled=busy||game?.status==="level_complete";
     for(const id of inputs)$(id).disabled=!running();
   }
   const make=(tag,cl,content)=>{const e=document.createElement(tag);if(cl)e.className=cl;if(content!=null)e.textContent=content;return e;};
@@ -61,7 +61,10 @@
         const bank=row===0||row===game.rows+1,el=make("div",bank?"river-bank":"river-lane");
         el.dataset.row=row;
         if(bank)el.append(make("span","bank-text",row===0?"START":"FINISH"));
-        if(row===game.rows+1){const exit=make("span","river-exit",game.exitChar);exit.dataset.exit=game.exitChar;el.append(exit);}
+        if(bank)for(const spot of game.spots(row)){
+          const mark=make("span","river-spot river-bank-spot",spot.char);mark.dataset.char=spot.char;mark.dataset.spot=spot.id;mark.style.left=spot.x*100+"%";
+          el.append(mark);riverSpots.set(spot.id,mark);
+        }
         riverRows.push(el);field.append(el);
       }
       for(const lane of game.lanes){
@@ -88,20 +91,20 @@
       hudValue("level","Crossing",game.level+" / "+game.levels);hudValue("row","River row",Math.min(game.row,game.rows)+" / "+game.rows);hudValue("falls","Falls",game.falls);
       hudValue("left","← Left",game.controls?.left||"Off");hudValue("right","Right →",game.controls?.right||"Off");
       const reachable=new Set(game.reachable().map(s=>s.id));
-      for(const lane of game.lanes)for(const log of lane.logs){
-        riverLogs.get(log.id).style.left=log.x*100+"%";
-        for(const spot of log.spots){const node=riverSpots.get(spot.id);node.classList.toggle("reachable",reachable.has(spot.id));}
-      }
-      field.querySelector(".river-exit").classList.toggle("reachable",reachable.has("exit"));
+      const backward=new Set(game.backward().map(s=>s.id));
+      for(const lane of game.lanes)for(const log of lane.logs)riverLogs.get(log.id).style.left=log.x*100+"%";
+      for(const [id,node] of riverSpots){node.classList.toggle("reachable",reachable.has(id));node.classList.toggle("backward",backward.has(id));}
+      text("adventure-pool","Landing pool: "+game.labels.join("  ")+(game.extra.length?" · Added "+game.extra.join("  ")+" for distinct forward/backward codes.":""));
       if(frog.parentElement!==riverRows[game.row])riverRows[game.row].append(frog);
       frog.style.left=game.x*100+"%";
       frog.dataset.row=game.row;
     }else{
+      hudValue("round","Round",game.round);hudValue("size","Size",game.size+" × "+game.size);hudValue("snake","Snake",game.difficulty==="training"?"Off":game.snake===null?"Starts in "+(3-game.moves):game.status==="lost"?"Caught":"Chasing");
       hudValue("moves","Moves",game.moves);hudValue("remap","Codes change in",5-game.moves%5);hudValue("misses","Misses",game.misses);
       for(const [key,arrow] of [["N","↑ North"],["E","→ East"],["S","↓ South"],["W","← West"]]){
         hudValue(key,arrow,game.mapping[key]);hudItems.get(key).dataset.direction=key;
       }
-      for(const el of field.children){const i=Number(el.dataset.cell);el.classList.toggle("visited",game.visited.has(i));el.classList.toggle("player",i===game.position);}
+      for(const el of field.children){const i=Number(el.dataset.cell);el.classList.toggle("visited",game.visited.has(i));el.classList.toggle("player",i===game.position);el.classList.toggle("snake",i===game.snake);}
       text("adventure-pool","Movement pool: "+game.pool.join("  ")+(game.extra.length?" · Added "+game.extra.join(", ")+" for four distinct commands.":""));
     }
   }
@@ -109,21 +112,27 @@
   function loop(now){
     if(!running())return;
     if(lastFrame!==null){const result=game.advance(Math.min(250,Math.max(0,now-lastFrame)));if(result)status(result.message,result.kind);}
-    lastFrame=now;render();if(running())frame=requestAnimationFrame(loop);
+    lastFrame=now;render();if(running())frame=requestAnimationFrame(loop);else finish();
   }
   function finish(){stopFrame();clearInput();stopAudio();controls();}
+  function victory(){
+    const river=type==="river";
+    gameVictory.open({config,message:river?"Crossing "+game.level+" complete!":"Maze "+game.round+" complete in "+game.moves+" moves.",
+      next:river?"Next crossing: "+Math.min(6,4+game.level)+" river rows.":"Next maze: "+Math.min(21,game.size+2)+" × "+Math.min(21,game.size+2)+".",
+      continueGame:()=>start(true),cancelGame:()=>dialog.close()});
+  }
   function pause(){if(!running())return;game.pause();stopFrame();cancelTimer();keyer.suspend();unpress();stopAudio();status("Paused. Current key input preserved.");controls();}
-  function resume(){if(game?.status!=="paused")return;game.resume();controls();status(type==="river"?"Key a highlighted spot in the next row.":"Key a direction from the legend.");document.activeElement?.blur();keyer.resume();if(!keyer.busy){if(queuedSubmit)commit();else schedule();}if(type==="river"&&running())frame=requestAnimationFrame(loop);}
-  async function start(){
+  function resume(){if(game?.status!=="paused")return;game.resume();controls();status(type==="river"?"Key a highlighted spot in the next row.":"Key a direction from the legend.");document.activeElement?.blur();keyer.resume();if(!keyer.busy){if(queuedSubmit)commit();else schedule();}if(running())frame=requestAnimationFrame(loop);}
+  async function start(continuing=false){
     if(!dialog.open||active()||starting||!pool)return;
     const token=serialOpen;starting=true;controls();
     try{
       await audioReady();if(token!==serialOpen||!dialog.open)return;
       stopAudio();clearInput();stopFrame();
-      if(game?.status==="level_complete")game.nextLevel();
-      else game=type==="river"?new RiverGame({pool,levels:Number($("river-levels").value),difficulty:$("river-difficulty").value,lateral:$("river-lateral").checked,wpm:config.wpm}):new MazeGame({pool,size:Number($("maze-size").value)});
-      build();render();status(type==="river"?"Key a highlighted spot in the row above.":"Key a direction from the legend to reach OUT.");
-      document.activeElement?.blur();if(type==="river")frame=requestAnimationFrame(loop);
+      if(type==="river"&&continuing===true&&game)game.nextLevel();
+      else game=type==="river"?new RiverGame({pool,levels:Number($("river-levels").value),difficulty:$("river-difficulty").value,lateral:$("river-lateral").checked,wpm:config.wpm}):new MazeGame({pool,size:continuing===true?Math.min(21,game.size+2):Number($("maze-size").value),round:continuing===true?game.round+1:1,difficulty:$("maze-difficulty").value,wpm:config.wpm});
+      build();render();status(type==="river"?"Key a green forward spot or a blue backward spot.":"Key a direction from the legend to reach OUT.");
+      document.activeElement?.blur();frame=requestAnimationFrame(loop);
     }catch(e){status(e.message,"miss");}
     finally{starting=false;controls();}
   }
@@ -132,8 +141,8 @@
     serialOpen++;cancelMapping();stopAudio();clearInput();stopFrame();type=which;game=null;starting=false;config=settingValues();pool=poolFor();
     reverse=Object.fromEntries(Object.entries(course.morse).map(([c,p])=>[p,c]));
     const river=type==="river";text("adventure-title",river?"River Hop":"CW Labyrinth");
-    text("adventure-description",river?"Cross the river on moving logs. Key a reachable spot; a missed jump sends you back.":"Explore a procedurally generated maze. Direction codes change after every five successful moves.");
-    for(const id of ["river-levels-label","river-difficulty-label","river-lateral-label"])show(id,river);show("maze-size-label",!river);
+    text("adventure-description",river?"Cross the river on moving logs. Green spots jump forward; blue spots jump backward. A missed jump sends you back.":"Explore a procedurally generated maze. Codes change every five moves; mistakes cost up to five steps. Outrun the snake on higher difficulties.");
+    for(const id of ["river-levels-label","river-difficulty-label","river-lateral-label"])show(id,river);show("maze-size-label",!river);show("maze-difficulty-label",!river);
     text("adventure-pool",pool?"Practice pool: "+[...pool].join("  ")+" · "+config.wpm+" WPM":"No characters selected. Change your training pool first.");
     configureKeyButtons("adventure-dit","adventure-dah","adventure-dit-symbol","adventure-dit-label","adventure-dah-label",config);
     text("adventure-help",keyingNames[config.keying_mode]+" · "+(config.auto_submit?"Auto-submit after "+config.gap_ms+" ms, or press Space / Enter.":"Press Space or Enter after each character.")+" Games do not change your lesson statistics.");
