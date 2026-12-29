@@ -1,0 +1,188 @@
+# CW Trainer
+
+A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateur radio.
+Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
+service, sound-card server, external JavaScript service or account provider is required.
+
+**v0.1.0 alpha** — initial LAN-only implementation.
+
+## Features
+
+| Mode | Prompt | Response |
+| --- | --- | --- |
+| Receive | Character played as Morse audio | Type the decoded character |
+| Send | Displayed character | Use dit and dah paddles |
+| Follow | Character played as Morse audio | Reproduce the sequence with the paddles |
+
+The default paddle assignments match the KF8EJM USB Key (QMK HID keyboard) and
+POTACAT-compatible bindings: **Left Ctrl = dit** and **Right Ctrl = dah**.
+The browser distinguishes these via the physical keyboard event `code`, not the
+generic `Control` key name. Both mappings are configurable independently. Click
+a mapping and press a new key, or Reset to restore defaults. Enter and Tab are
+reserved, and some OS/browser shortcuts cannot be captured reliably; ordinary
+keys such as brackets are good alternatives.
+
+- Local audio synthesis, adjustable character speed (5–45 WPM, default 20),
+  tone (300–1200 Hz, default 650), and volume.
+- Paddle taps create a full element; held paddles repeat at the character speed.
+  Squeezing both alternates, with short opposite taps remembered. This is a
+  simple iambic-style keyer, not a certified implementation of Iambic A or B.
+- After a configurable pause, key input submits automatically. Enter submits
+  immediately; Backspace clears the buffer. On-screen paddle buttons also work.
+- Character sequence, independent lesson progression for all three modes,
+  per-character accuracy, session history and selectable session length.
+- Optional automatic speed increase (+1 WPM after a completed session with at
+  least 90% accuracy, max 45 WPM).
+- Lesson practice, cumulative review, and unrestricted free practice. Alphabet,
+  number and symbol checkboxes apply to the selected pool.
+- Persistent named profiles without passwords. Each answer is stored as it is
+  submitted; an interrupted session counts toward accuracy but doesn't advance
+  the course. Completed sessions appear in history.
+- SQLite data survives container restarts when /data is mapped.
+
+## Course
+
+The published 37 video titles in [VU2HRF's variation of the Koch method](https://www.youtube.com/playlist?list=PLFIhpOnB4DYXRKJwFFkTlidVilOdIEH_T)
+provide the character introduction sequence:
+
+```
+M K R S U A P T L O W I . N J E F 0 Y , V G 5 / Q 9 Z H 3 8 B ? 4 2 7 C 1 D
+```
+
+This app implements the *character introduction order*, not a recreation of the videos.
+It normalizes the inconsistent rolling pools in the titles to the latest 14 introduced
+characters (the initial pool starts with M and K). The new character is sampled twice
+per shuffled deck where applicable. The course defaults to 20 WPM from the course
+description; video-specific timing has not been measured. Custom exercises are
+randomized rather than copied from the videos.
+
+A full lesson session with all three categories enabled and at least 90% accuracy
+advances the selected mode's current lesson. Other lessons can be selected manually
+for practice without advancing it. Progress in one mode does not change another.
+Cumulative review and free practice never advance the course. Free practice also
+includes X and 6, which are not listed in the 37 published lessons, plus common
+additional punctuation (= + - @). Auto-speed can apply to any passed session.
+
+## Quick start: Docker from source
+
+Requires Docker with the Compose plugin. From the project directory:
+
+```bash
+docker compose up -d --build
+```
+
+Open `http://SERVER_IP:8080` in a browser on the PC where your USB paddle is plugged in.
+The server does not require the paddle to be connected to it.
+
+## GitHub Container Registry
+
+Repository intended for publication: https://github.com/gnl221/cw-trainer
+
+The included GitHub Actions workflow runs Python and JavaScript unit tests, then
+builds and publishes an image for AMD64 and ARM64 on pushes to main or version tags.
+Once the workflow has completed and the package is made public (or the host is
+authenticated for a private package), deploy it with:
+
+```bash
+docker run -d \
+  --name cw-trainer \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./cw-trainer-data:/data \
+  ghcr.io/gnl221/cw-trainer:latest
+```
+
+Or from the repository:
+
+```bash
+docker compose -f compose.ghcr.yaml up -d
+```
+
+Update without deleting your database:
+
+```bash
+docker compose -f compose.ghcr.yaml pull
+docker compose -f compose.ghcr.yaml up -d
+```
+
+For a private image, authenticate Docker to ghcr.io using a token with read:packages.
+Keep the token out of compose files and source control. GitHub packages can be
+private even when the source repository is public; set package visibility explicitly.
+
+## Unraid
+
+Once the GHCR image is available:
+
+1. In the Docker tab choose Add Container.
+2. Name: `cw-trainer`
+3. Repository: `ghcr.io/gnl221/cw-trainer:latest`
+4. Network type: Bridge
+5. Add port: container 8080, host 8080 (choose another free host port if necessary), TCP.
+6. Add path: container `/data`, host `/mnt/user/appdata/cw-trainer`, read/write.
+7. Enable autostart if desired. Apply.
+
+Open `http://UNRAID_IP:8080` from your network. For a container built locally
+before publication, use the same port and path mapping with the local image.
+
+## Run without Docker
+
+Python 3.12 is recommended.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port 8080
+```
+
+By default the database is saved to `data/trainer.sqlite3`. Set the `CW_DB`
+environment variable to choose a different path. The health endpoint is
+`/api/health`; OpenAPI documentation is exposed at `/docs`.
+
+## Practice
+
+1. Create a profile with a name or call sign.
+2. Choose **Receive**, **Send**, or **Follow**.
+3. Set a lesson or choose cumulative/free practice; select desired categories.
+4. Adjust WPM, tone, volume and keys, then click **Start session**.
+5. For receive, type the character after hearing it. For send, key the displayed
+   character. For follow, listen, then key its exact pattern.
+6. Review accuracy; the next prompt appears automatically, or click Next.
+   Replay and Skip are available. Skips count as incorrect. Replay doesn't
+   penalize a response. Audio starts only after a user gesture.
+
+The browser must have focus to receive keyboard events. Audio and keying are
+performed locally, so the server connection is not used for individual elements.
+The submit pause is independent of WPM so beginners can key at full element speed
+with more thinking time. The alpha scores the sequence of elements, not the
+accuracy of your hand-keyed timing. Browser timers and USB device polling can
+affect exact paddle timing; test with your hardware.
+
+## Tests
+
+```bash
+pip install httpx
+python -m unittest discover -s tests -v
+node --test tests/keyer.test.js
+node --check static/trainer.js
+```
+
+For additional browser integration testing, run an isolated instance on port 8765
+and install Playwright plus a supported Chromium browser, then:
+
+```bash
+CW_DB=/tmp/cw-smoke.sqlite3 uvicorn app:app --port 8765
+# In another terminal:
+python -m pip install playwright
+CHROMIUM=/path/to/chromium python tests/smoke_browser.py
+```
+
+## Public hosting considerations
+
+This release is intended for a trusted local network only. A profile is a
+name, not authentication, and anyone who can reach the app can access or change
+profiles. Do not expose this release directly to the Internet. Before adding it
+to a public website, add authenticated profiles, authorization, CSRF protection
+as appropriate, abuse/rate limits and an HTTPS reverse proxy. Back up the data
+directory while the application is stopped (or use the SQLite online backup API).
+A distribution license has not yet been selected.
