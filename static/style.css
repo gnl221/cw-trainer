@@ -80,3 +80,37 @@ main{max-width:1440px;margin:0 auto;padding:26px clamp(16px,4vw,48px) 45px}.head
 .key-event-log th,.key-event-log td{padding:9px 10px;border-bottom:1px solid var(--border)}.key-event-log th{position:sticky;top:0;background:var(--panel);color:var(--muted)}
 .key-event-log tr.key-event-down td:first-child{color:var(--green);font-weight:650}
 @media(max-width:720px){.keyer-test-actions button{font-size:11px;padding:8px 6px}.paddle-test-dialog{padding:14px}.paddle-test-dialog .panel-header{align-items:flex-start}.key-event-log td,.key-event-log th{padding:7px 8px;font-size:11px}}
+
+.arcade-launches{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.arcade-launches button{text-align:left;padding:11px 15px;background:#1c2d3b;border-color:#344b60}
+.arcade-launches b,.arcade-launches small{display:block}.arcade-launches b{font-size:14px}.arcade-launches small{font-weight:400}
+.game-dock{background:repeating-linear-gradient(135deg,#253140,#253140 9px,#1b2733 9px,#1b2733 18px)}
+.game-dock .game-base{background:#343541;border-top-color:#c0a47a}.game-dock .game-column{font-size:11px;letter-spacing:.5px}.game-dock.ship-here .game-ship{background:#ffd18b}
+#game-command.fire-phase{color:#ffd18b}#game-command:not(.fire-phase){color:var(--accent)}
+@media(max-width:720px){.arcade-launches{gap:6px}.arcade-launches button{padding:8px}.arcade-launches b{font-size:12px}.arcade-launches small{font-size:10px}.game-dock .game-column{font-size:9px}}
+
+.adventure-hud{display:flex;flex-wrap:wrap;gap:7px;margin:9px 0}
+.adventure-stat{flex:1 1 72px;min-width:0;border:1px solid var(--border);background:var(--field);border-radius:7px;padding:7px 9px}
+.adventure-stat strong{display:block;font:700 18px ui-monospace,monospace;color:var(--accent)}
+.adventure-stat[data-direction] strong{color:#f7d99e}
+.adventure-field{border:1px solid #405a70;border-radius:10px;overflow:hidden;background:#101c27;position:relative}
+.adventure-ready{padding:30px;text-align:center;color:var(--muted);grid-column:1/-1}
+.river-field{display:flex;flex-direction:column-reverse}
+.river-lane,.river-bank{position:relative;min-height:51px;overflow:hidden;flex:1}
+.river-lane{background:repeating-linear-gradient(9deg,#163c56 0,#163c56 14px,#1b4862 15px,#1b4862 17px);border-top:1px solid #5785a44a}
+.river-lane.flow-left{background-color:#18384d;background-image:repeating-linear-gradient(-9deg,#17364e 0,#17364e 14px,#1b4761 15px,#1b4761 17px)}
+.river-bank{background:#264737;border-top:1px solid #477458;display:flex;align-items:center;justify-content:center}
+.bank-text{font:700 10px ui-monospace,monospace;letter-spacing:1.6px;color:#c5e7cf;left:10px;position:absolute}
+.river-log{position:absolute;top:50%;width:18%;height:36px;transform:translate(-50%,-50%);background:linear-gradient(0deg,#674427,#9d7246 44%,#a97c4f 48%,#78502e);border:2px solid #c49a66;border-radius:15px;display:flex;align-items:center;justify-content:space-around;gap:1px}
+.river-spot,.river-exit{display:grid;place-items:center;min-width:22px;max-width:45%;height:26px;padding:0 4px;border-radius:5px;background:#3b2c23;color:#eee0c9;font:700 17px ui-monospace,monospace;border:1px solid #82634a}
+.river-spot.reachable,.river-exit.reachable{background:#214f42;border:2px solid #96f7ba;color:#dcffe6;box-shadow:0 0 7px #9cf7b870}
+.river-exit{max-width:none;background:#274d3a;border-color:#598f66}
+.river-frog{position:absolute;top:50%;width:23px;height:20px;border-radius:48% 48% 38% 38%;transform:translate(-50%,-50%);background:#acdf60;border:2px solid #406c29;z-index:2;box-shadow:0 2px 5px #0009;pointer-events:none}
+.river-frog:before,.river-frog:after{content:"";position:absolute;top:-5px;width:8px;height:8px;border:2px solid #406c29;border-radius:50%;background:radial-gradient(circle,#162e1f 28%,#d4f696 35%)}
+.river-frog:before{left:-2px}.river-frog:after{right:-2px}
+.maze-field{display:grid;grid-template-columns:repeat(var(--maze-size,7),minmax(0,1fr));width:min(100%,430px);margin:0 auto;aspect-ratio:1;background:#1b2937;border:2px solid #61798f;gap:0}
+.maze-cell{position:relative;min-width:0;border:1px solid transparent;display:grid;place-items:center;font:700 10px ui-monospace,monospace;color:#d4f2b9;background:#101e2a}
+.maze-cell.wall-n{border-top-color:#9aafc4}.maze-cell.wall-e{border-right-color:#9aafc4}.maze-cell.wall-s{border-bottom-color:#9aafc4}.maze-cell.wall-w{border-left-color:#9aafc4}
+.maze-cell.visited{background:#243b49}.maze-cell.maze-start{background:#294552}.maze-cell.maze-exit{background:#375336}
+.maze-cell.player:after{content:"";width:55%;aspect-ratio:1;max-width:30px;border-radius:30%;background:#66d0f1;border:2px solid #c3f1ff;box-shadow:0 0 10px #66d0f1a0;position:absolute;top:50%;left:50%;transform:translate(-50%,-50%)}
+@media(max-width:720px){.river-lane,.river-bank{min-height:42px}.river-log{height:30px}.river-spot,.river-exit{font-size:12px;min-width:16px;padding:0 2px;height:21px}.river-frog{width:18px;height:16px}.adventure-stat{padding:5px 7px}.adventure-stat strong{font-size:14px}.maze-field{width:min(100%,360px)}}

@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.4.1 alpha** — independent physical paddle tracking and an input diagnostic, including overlapping Ctrl keys.
+**v0.5.0 alpha** — improved Morse Invaders, River Hop and CW Labyrinth.
 
 ## Features
 
@@ -266,22 +266,45 @@ WPM; disable adaptive practice to return to normal graded lessons.
 
 ## Morse Invaders
 
-Select a character pool and category filters in Training setup, then open **Morse
-Invaders**. The game uses up to five randomly selected pool characters as fixed
-columns and draws invader labels from the entire selected pool. Use the configured
-paddles to enter the column character, submit it, then enter and submit the lowest
-invader's character in that column to fire. For example, key A (.-), submit, key U
-(..-), submit. Manual and auto-submit settings both work; Backspace clears input.
+Select a character pool and category filters in Training setup, then open
+**Morse Invaders**. Up to five lanes have unique column labels. Key a column
+to move; if it has an invader, key its lowest invader to fire. An empty column
+still moves your ship but skips the fire phase. Any invalid column or incorrect
+shot sends the ship to the dock on the right, restores move mode, and counts a miss.
+After every two kills in a physical lane, its label changes to an unused pool
+character (or swaps with another lane if every pool character is in use).
+A one-character pool cannot rotate. Existing invaders stay in their physical lanes.
 
-- Win by eliminating the target number of invaders (default 50; 10, 25 and 100
-  also available). Lose if an invader reaches the defense line.
-- Misses do not remove invaders; select a column again after a miss. New invaders
-  arrive over time, and an empty field is immediately replenished until the goal.
-- Relaxed, Standard and Fast affect descent and spawn speed. Slower WPM provides
-  proportionally more time. Pause freezes the board and retains pending input;
-  losing browser focus automatically pauses the game.
-- The game is independent of lesson progression and timing statistics. Results
-  are displayed for the current game only, not stored as profile high scores.
+Eliminate the chosen target (default 50) before an invader reaches the defense
+line. The game supports configurable difficulty, pause, and all keying methods.
+
+## River Hop
+
+An original river crossing challenge. Moving logs have labeled landing spots;
+only the next row's spots within jumping distance are highlighted. Key a
+highlighted character to jump to the nearest reachable matching spot.
+Incorrect or out-of-range characters send the frog back to the start.
+The current carries the frog along with its log; falling off the edge resets
+the crossing. Key the finish-bank character after the last row. Select 1, 3 or 5
+crossings; later levels have faster currents and shorter jumping reach.
+Optional lateral commands start with E/T and become longer on later levels.
+They are reserved independently from normal landing labels. A lateral hop
+without a reachable spot also returns the frog to the starting bank.
+Current speeds scale down at lower configured WPM.
+
+## CW Labyrinth
+
+Find the exit of an original procedurally generated maze (7, 9 or 11 cells
+per side). Key the character next to a direction in the legend. Wrong codes or
+blocked directions count misses without moving. All four direction bindings
+change after every five successful moves. If your practice pool has fewer
+than four characters, easy extra command characters are listed and added.
+The maze engine keeps movement commands separate from topology for future
+adventure/RPG extensions.
+
+All three games use the saved keying mode, paddle bindings, WPM, sidetone,
+manual/auto submission, and pause on loss of focus. Game results are temporary
+and do not alter lesson progress or statistics.
 
 ## Tests
 

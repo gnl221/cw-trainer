@@ -5,15 +5,15 @@ const {InvadersGame}=require("../static/invaders.js");
 test("unique selectable columns, target characters limited to pool",()=>{
   const g=new InvadersGame({pool:"AABCDU",random:()=>0.3});
   assert.equal(g.columns.length,5);
-  assert.equal(new Set(g.columns).size,5);
-  assert.ok(g.columns.includes(g.enemies[0].column));
+  assert.equal(new Set(g.columns.map(c=>c.label)).size,5);
+  assert.ok(g.columns.some(c=>c.id===g.enemies[0].column));
   assert.ok(g.pool.includes(g.enemies[0].character));
 });
 test("requires two commands and eliminates exactly 50 invaders to win",()=>{
   const g=new InvadersGame({pool:"AU",random:()=>0.8});
   for(let i=0;i<50;i++){
     const target=g.enemies[0];
-    assert.equal(g.command(target.column).kind,"move");
+    assert.equal(g.command(g.columns[target.column].label).kind,"move");
     assert.equal(g.score,i);
     assert.equal(g.ship,target.column);
     assert.equal(g.command(target.character).kind,i===49?"win":"hit");
@@ -23,17 +23,34 @@ test("requires two commands and eliminates exactly 50 invaders to win",()=>{
   assert.equal(g.status,"won");assert.equal(g.spawned,50);
   assert.equal(g.enemies.length,0);assert.equal(g.command("A").kind,"inactive");
 });
-test("wrong column, wrong shot, empty column do not eliminate invaders",()=>{
+test("empty columns move without firing; incorrect commands send ship to dock",()=>{
   const g=new InvadersGame({pool:"AU",random:()=>0.8});
   const enemy=g.enemies[0];
-  assert.equal(g.command("Z").kind,"miss");
-  assert.equal(g.selected,null);
-  g.command(enemy.column);
+  assert.equal(g.command("Z").kind,"miss");assert.equal(g.ship,null);assert.equal(g.selected,null);
+  const empty=g.columns.find(c=>c.id!==enemy.column);
+  assert.equal(g.command(empty.label).kind,"move");assert.equal(g.ship,empty.id);assert.equal(g.selected,null);
+  assert.equal(g.misses,1);
+  assert.equal(g.command(g.columns[enemy.column].label).kind,"move");
   assert.equal(g.command(enemy.character==="A"?"U":"A").kind,"miss");
-  assert.equal(g.selected,null);
-  g.command(g.columns.find(c=>c!==enemy.column));
-  assert.equal(g.command(enemy.character).kind,"miss");
-  assert.equal(g.score,0);assert.equal(g.misses,3);
+  assert.equal(g.selected,null);assert.equal(g.ship,null);
+  assert.equal(g.score,0);assert.equal(g.misses,2);
+});
+test("each physical lane rotates after its own second kill, preserving enemies and distinct labels",()=>{
+  const g=new InvadersGame({pool:"ABCDEFG",random:()=>0,goal:6});
+  const lane=g.columns[0],old=lane.label;
+  g.enemies=[{id:1,column:0,character:"A",y:.5},{id:2,column:0,character:"B",y:.3},{id:3,column:0,character:"C",y:.1}];
+  g.spawned=3;
+  g.command(lane.label);g.command("A");assert.equal(lane.label,old);
+  g.command(lane.label);g.command("B");assert.notEqual(lane.label,old);
+  assert.equal(g.enemies[0].column,0);assert.equal(g.enemies[0].character,"C");
+  assert.equal(new Set(g.columns.map(c=>c.label)).size,g.columns.length);
+  assert.equal(g.ship,0);assert.equal(g.selected,null);assert.equal(lane.kills,2);
+});
+test("rotating a full pool swaps labels, but single-character pools can only retain the label",()=>{
+  const g=new InvadersGame({pool:"MK",random:()=>0});
+  const prev=g.columns.map(c=>c.label);
+  assert.equal(g.rotate(0),true);assert.deepEqual(g.columns.map(c=>c.label),prev.reverse());
+  const solo=new InvadersGame({pool:"M"});assert.equal(solo.rotate(0),false);
 });
 test("fires at lowest invader in selected column",()=>{
   const g=new InvadersGame({pool:"A",random:()=>0});

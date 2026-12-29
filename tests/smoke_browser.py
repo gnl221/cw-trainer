@@ -384,6 +384,66 @@ with sync_playwright() as p:
     expect(page.locator("#keying-mode")).to_have_value("straight")
     expect(page.locator("#dit-key")).to_have_text("[")
     page.locator("#keying-mode").select_option("iambic_a")
+    # Valid empty columns move without firing; invalid commands dock the ship.
+    page.locator("#wpm").fill("20")
+    page.locator("#wpm").press("Tab")
+    page.locator("#open-game").click()
+    page.locator("#game-difficulty").select_option("relaxed")
+    page.locator("#game-start").click()
+    page.locator(".game-enemy").first.wait_for()
+    empty=page.locator(".game-lane[data-column]:not(:has(.game-enemy))").first.get_attribute("data-column")
+    game_key(empty)
+    expect(page.locator("#game-selected")).to_have_text(empty)
+    expect(page.locator("#game-command")).to_have_text("Select column")
+    game_key("?")
+    expect(page.locator("#game-selected")).to_have_text("Dock")
+    expect(page.locator(".game-dock")).to_have_class(re.compile("ship-here"))
+    expect(page.locator("#game-command")).to_have_text("Select column")
+    page.locator("#close-game").click()
+
+    # River: real paddle command, moving board, pause and a missed jump.
+    page.locator("#auto-submit").uncheck()
+    stats_before_games=page.request.get(ROOT+"/api/profiles/"+pid).json()["stats"]
+    page.locator("#open-river").click()
+    page.locator("#river-levels").select_option("1")
+    page.locator("#adventure-start").click()
+    expect(page.locator("#adventure-dit")).to_be_enabled()
+    expect(page.locator(".river-frog")).to_have_attribute("data-row","0")
+    page.locator("#adventure-pause").click()
+    pos=page.locator(".river-log").first.get_attribute("style")
+    page.wait_for_timeout(400)
+    assert page.locator(".river-log").first.get_attribute("style")==pos
+    page.locator("#adventure-pause").click()
+    page.locator(".river-spot.reachable").first.wait_for()
+    char=page.evaluate("""() => {
+        const frog=document.querySelector('.river-frog').getBoundingClientRect();
+        return [...document.querySelectorAll('.river-spot.reachable')].sort((a,b)=>
+            Math.abs(a.getBoundingClientRect().x-frog.x)-Math.abs(b.getBoundingClientRect().x-frog.x))[0].dataset.char;
+    }""")
+    game_key(char)
+    expect(page.locator(".river-frog")).to_have_attribute("data-row","1")
+    game_key("?")
+    expect(page.locator("#adventure-status")).to_contain_text("Back to the starting bank")
+    expect(page.locator(".river-frog")).to_have_attribute("data-row","0")
+    page.locator("#close-adventure").click()
+
+    # Maze: move five times using the visible legend, then verify rotation.
+    page.locator("#open-maze").click()
+    page.locator("#adventure-start").click()
+    expect(page.locator(".maze-cell.player")).to_have_attribute("data-cell","0")
+    old={d:page.locator(f'[data-direction="{d}"] strong').inner_text() for d in "NESW"}
+    for i in range(5):
+        current=page.locator(".maze-cell.player")
+        index=int(current.get_attribute("data-cell"))
+        classes=current.get_attribute("class")
+        d,delta=next((d,delta) for d,delta,wall in [("N",-7,"wall-n"),("E",1,"wall-e"),("S",7,"wall-s"),("W",-1,"wall-w")] if wall not in classes)
+        game_key(page.locator(f'[data-direction="{d}"] strong').inner_text())
+        expect(page.locator(".maze-cell.player")).to_have_attribute("data-cell",str(index+delta))
+    expect(page.locator("#adventure-status")).to_contain_text("Direction codes changed")
+    for d in "NESW":
+        assert page.locator(f'[data-direction="{d}"] strong').inner_text()!=old[d]
+    page.locator("#close-adventure").click()
+    assert page.request.get(ROOT+"/api/profiles/"+pid).json()["stats"]==stats_before_games
     page.set_viewport_size({"width":390,"height":844})
     page.locator("#open-game").click()
     expect(page.locator("#game-dialog")).to_be_visible()
@@ -392,8 +452,13 @@ with sync_playwright() as p:
     open_free()
     assert page.evaluate("document.getElementById('free-send-dialog').scrollWidth <= document.getElementById('free-send-dialog').clientWidth")
     close_free()
+    for game_button in ["#open-river","#open-maze"]:
+        page.locator(game_button).click()
+        expect(page.locator("#adventure-dialog")).to_be_visible()
+        assert page.evaluate("document.getElementById('adventure-dialog').scrollWidth <= document.getElementById('adventure-dialog').clientWidth")
+        page.locator("#close-adventure").click()
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, mobile layout.")
+    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, river hop, maze remapping, mobile layout.")
     browser.close()

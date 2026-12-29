@@ -4,14 +4,17 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.4.1">
-<script src="/static/keyer.js?v=0.4.1" defer></script>
-<script src="/static/timing.js?v=0.4.1" defer></script>
-<script src="/static/trainer.js?v=0.4.1" defer></script>
-<script src="/static/invaders.js?v=0.4.1" defer></script>
-<script src="/static/game-ui.js?v=0.4.1" defer></script>
-<script src="/static/free-send.js?v=0.4.1" defer></script>
-<script src="/static/paddle-test.js?v=0.4.1" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.5.0">
+<script src="/static/keyer.js?v=0.5.0" defer></script>
+<script src="/static/timing.js?v=0.5.0" defer></script>
+<script src="/static/trainer.js?v=0.5.0" defer></script>
+<script src="/static/invaders.js?v=0.5.0" defer></script>
+<script src="/static/game-ui.js?v=0.5.0" defer></script>
+<script src="/static/free-send.js?v=0.5.0" defer></script>
+<script src="/static/paddle-test.js?v=0.5.0" defer></script>
+<script src="/static/river.js?v=0.5.0" defer></script>
+<script src="/static/maze.js?v=0.5.0" defer></script>
+<script src="/static/adventure-ui.js?v=0.5.0" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -27,11 +30,16 @@
     <div class="muted">No password required · Designed for your local network</div>
   </section>
   <div id="dashboard" hidden>
-    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="heading-actions"><button id="open-free-send" class="secondary">Free send</button><button id="open-game" class="secondary">▴ Morse Invaders</button><div class="pill" id="connection"><span></span> Connected</div></div></div>
+    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="heading-actions"><button id="open-free-send" class="secondary">Free send</button><div class="pill" id="connection"><span></span> Connected</div></div></div>
     <div class="mode-tabs" role="group" aria-label="Training mode">
       <button data-mode="receive" class="mode active" aria-pressed="true"><span class="mode-symbol">◖ ))</span><span><b>Receive</b><small>Hear → type</small></span><span class="mode-num" id="receive-level">01</span></button>
       <button data-mode="send" class="mode" aria-pressed="false"><span class="mode-symbol">·—</span><span><b>Send</b><small>See → key</small></span><span class="mode-num" id="send-level">01</span></button>
       <button data-mode="follow" class="mode" aria-pressed="false"><span class="mode-symbol">↻</span><span><b>Follow</b><small>Hear → key</small></span><span class="mode-num" id="follow-level">01</span></button>
+    </div>
+    <div class="arcade-launches" aria-label="Morse games">
+      <button id="open-game" class="secondary"><b>Morse Invaders</b><small>Column defense</small></button>
+      <button id="open-river" class="secondary"><b>River Hop</b><small>Cross moving logs</small></button>
+      <button id="open-maze" class="secondary"><b>CW Labyrinth</b><small>Navigate the maze</small></button>
     </div>
     <div class="layout">
       <aside class="panel settings">
@@ -97,7 +105,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.4.1 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.5.0 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -106,14 +114,14 @@
   <p class="hint">Resetting a mode clears its displayed accuracy, timing and session statistics. Your course progress, settings and other modes are preserved.</p>
 </dialog>
 <dialog id="game-dialog" class="game-dialog">
-  <div class="panel-header game-header"><div><h2>Morse Invaders</h2><p class="muted">Key a column, then key its lowest invader to fire.</p></div><button id="close-game" class="secondary">Back to training</button></div>
+  <div class="panel-header game-header"><div><h2>Morse Invaders</h2><p class="muted">Key a column, then its lowest invader. Empty columns skip fire; mistakes return to dock.</p></div><button id="close-game" class="secondary">Back to training</button></div>
   <div class="game-toolbar">
     <label>Target <select id="game-goal"><option>10</option><option>25</option><option selected>50</option><option>100</option></select></label>
     <label>Difficulty <select id="game-difficulty"><option value="relaxed">Relaxed</option><option value="normal" selected>Standard</option><option value="fast">Fast</option></select></label>
     <button id="game-start" class="primary">Start game</button><button id="game-pause" class="secondary" disabled>Pause</button>
   </div>
   <p id="game-pool" class="game-pool muted"></p>
-  <div class="game-hud"><div><small>Eliminated</small><strong id="game-score">0 / 50</strong></div><div><small>Command</small><strong id="game-command">Select column</strong></div><div><small>Selected column</small><strong id="game-selected">—</strong></div><div><small>Misses</small><strong id="game-misses">0</strong></div></div>
+  <div class="game-hud"><div><small>Eliminated</small><strong id="game-score">0 / 50</strong></div><div><small>Command</small><strong id="game-command">Select column</strong></div><div><small>Ship position</small><strong id="game-selected">—</strong></div><div><small>Misses</small><strong id="game-misses">0</strong></div></div>
   <div id="game-field" class="game-field" role="group" aria-label="Invader columns"></div>
   <div id="game-status" class="game-status" role="status">Ready to launch.</div>
   <div class="game-input"><div class="morse-buffer" id="game-buffer">—</div><div class="paddles">
@@ -140,6 +148,25 @@
   <div class="panel-header"><h3>Browser key events</h3><button id="clear-paddle-test" class="text-btn">Clear log</button></div>
   <div class="key-event-log" role="region" aria-label="Last 16 keyboard transitions"><table><thead><tr><th>Event</th><th>Physical code</th><th>Location</th><th>Repeat flag</th><th>Input</th></tr></thead><tbody id="paddle-test-events"></tbody></table></div>
   <p id="paddle-test-hint" class="hint">Press and release your physical keys. Events are local to this diagnostic; they do not count toward training.</p>
+</dialog>
+<dialog id="adventure-dialog" class="game-dialog adventure-dialog">
+  <div class="panel-header game-header"><div><h2 id="adventure-title">River Hop</h2><p id="adventure-description" class="muted"></p></div><button id="close-adventure" class="secondary">Back to training</button></div>
+  <div class="game-toolbar">
+    <label id="river-levels-label">Crossings <select id="river-levels"><option>1</option><option>3</option><option selected>5</option></select></label>
+    <label id="river-difficulty-label">Current <select id="river-difficulty"><option value="relaxed" selected>Relaxed</option><option value="normal">Standard</option><option value="fast">Fast</option></select></label>
+    <label id="river-lateral-label"><input id="river-lateral" type="checkbox" checked> Left / right commands</label>
+    <label id="maze-size-label" hidden>Maze size <select id="maze-size"><option selected>7</option><option>9</option><option>11</option></select></label>
+    <button id="adventure-start" class="primary">Start game</button><button id="adventure-pause" class="secondary" disabled>Pause</button>
+  </div>
+  <p id="adventure-pool" class="game-pool muted"></p>
+  <div id="adventure-hud" class="adventure-hud"></div>
+  <div id="adventure-field" class="adventure-field"></div>
+  <div id="adventure-status" class="game-status" role="status">Ready.</div>
+  <div class="game-input"><div class="morse-buffer" id="adventure-buffer">—</div><div class="paddles">
+    <button id="adventure-dit" class="paddle"><strong id="adventure-dit-symbol">·</strong><span id="adventure-dit-label">Left Ctrl</span></button>
+    <button id="adventure-dah" class="paddle"><strong>−</strong><span id="adventure-dah-label">Right Ctrl</span></button>
+  </div><div class="small-controls"><button id="adventure-clear" class="text-btn">Clear</button><button id="adventure-submit" class="text-btn">Submit (Space / Enter)</button></div></div>
+  <p class="hint" id="adventure-help"></p>
 </dialog>
 </body>
 </html>

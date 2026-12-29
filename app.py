@@ -311,7 +311,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.4.1")
+app = FastAPI(title="CW Trainer", version="0.5.0")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 

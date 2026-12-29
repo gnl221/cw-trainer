@@ -3,7 +3,7 @@
   const dialog=$("game-dialog"), field=$("game-field");
   let game=null, config=null, pool="", frame=null, lastFrame=null, starting=false;
   let buffer="", timer=null, queuedSubmit=false, reverse={};
-  const columns=new Map(), sprites=new Map();
+  const columns=new Map(), sprites=new Map();let dock=null;
   const inputIds=["game-dit","game-dah","game-clear","game-submit"];
   const isRunning=()=>dialog.open&&game?.status==="running";
   const isActive=()=>dialog.open&&["running","paused"].includes(game?.status);
@@ -27,7 +27,7 @@
     clearInput();
     const result=game.command(character);
     status(result.message||"",result.kind);
-    if(result.column){
+    if(result.column!=null){
       const stripe=columns.get(result.column);
       stripe.classList.remove("shot");void stripe.offsetWidth;stripe.classList.add("shot");
     }
@@ -70,27 +70,37 @@
   }
   function buildField(){
     columns.clear();sprites.clear();field.replaceChildren();
-    const labels=game?.columns||[...pool].slice(0,5);
-    field.style.gridTemplateColumns="repeat("+Math.max(labels.length,1)+",minmax(0,1fr))";
-    for(const c of labels){
+    const lanes=game?.columns||[...pool].slice(0,5).map((label,id)=>({label,id}));
+    field.style.gridTemplateColumns="repeat("+Math.max(lanes.length,1)+",minmax(0,1fr)) minmax(48px,.65fr)";
+    for(const {id,label:c} of lanes){
       const lane=document.createElement("div");lane.className="game-lane";lane.dataset.column=c;
       const sky=document.createElement("div");sky.className="game-sky";
       const base=document.createElement("div");base.className="game-base";
       const ship=document.createElement("span");ship.className="game-ship";ship.setAttribute("aria-hidden","true");
       const label=document.createElement("strong");label.className="game-column";label.textContent=c;
-      base.append(ship,label);lane.append(sky,base);field.append(lane);columns.set(c,lane);
+      base.append(ship,label);lane.append(sky,base);field.append(lane);columns.set(id,lane);
     }
+    dock=document.createElement("div");dock.className="game-dock game-lane ship-here";
+    const sky=document.createElement("div");sky.className="game-sky";
+    const base=document.createElement("div");base.className="game-base";
+    const ship=document.createElement("span");ship.className="game-ship";
+    const label=document.createElement("strong");label.className="game-column";label.textContent="DOCK";
+    base.append(ship,label);dock.append(sky,base);field.append(dock);
   }
   function render(){
     if(!game)return;
     text("game-score",game.score+" / "+game.goal);
-    text("game-selected",game.selected??"—");
+    text("game-selected",game.ship===null?"Dock":game.columns[game.ship].label);
     text("game-command",game.status==="won"?"Victory":game.status==="lost"?"Game over":game.status==="paused"?"Paused":game.selected===null?"Select column":"Fire");
     text("game-misses",game.misses);
     const target=game.target();
-    for(const [c,lane] of columns){
-      lane.classList.toggle("selected",c===game.selected);lane.classList.toggle("ship-here",c===game.ship);
+    for(const [id,lane] of columns){
+      const label=game.columns[id].label;
+      lane.dataset.column=label;lane.querySelector(".game-column").textContent=label;
+      lane.classList.toggle("selected",id===game.selected);lane.classList.toggle("ship-here",id===game.ship);
     }
+    dock.classList.toggle("ship-here",game.ship===null);
+    $("game-command").classList.toggle("fire-phase",game.status==="running"&&game.selected!==null);
     const live=new Set(game.enemies.map(e=>e.id));
     for(const [id,node] of sprites)if(!live.has(id)){node.remove();sprites.delete(id);}
     for(const enemy of game.enemies){
@@ -136,7 +146,7 @@
       await audioReady();if(!dialog.open)return;
       stopAudio();clearInput();stopFrame();
       game=new InvadersGame({pool,goal:Number($("game-goal").value),difficulty:$("game-difficulty").value,wpm:config.wpm});
-      buildField();render();status("Key the column of an invader to move your ship.");
+      buildField();render();status("MOVE — key a column. An empty column stays in move mode.");
       document.activeElement?.blur();frame=requestAnimationFrame(loop);
     }catch(e){status(e.message,"miss");}
     finally{starting=false;configureControls();}
@@ -149,7 +159,7 @@
     text("game-pool",pool?"Character pool: "+[...pool].join("  ")+" · "+config.wpm+" WPM":"No characters selected. Change your training pool first.");
     configureKeyButtons("game-dit","game-dah","game-dit-symbol","game-dit-label","game-dah-label",config);
     text("game-help",keyingNames[config.keying_mode]+" · "+(config.auto_submit?"Auto-submit after "+config.gap_ms+" ms, or press Space / Enter.":"Press Space or Enter after each character.")+" Game results do not affect lesson statistics.");
-    text("game-score","0 / "+$("game-goal").value);text("game-command","Select column");text("game-selected","—");text("game-misses","0");
+    text("game-score","0 / "+$("game-goal").value);text("game-command","Select column");text("game-selected","Dock");text("game-misses","0");
     buildField();status("Ready to launch.");dialog.showModal();configureControls();
   });
   $("game-goal").addEventListener("change",()=>{if(!isActive())text("game-score","0 / "+$("game-goal").value);});
