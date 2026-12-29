@@ -1,0 +1,325 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const modeNames = {receive:"Receive", send:"Send", follow:"Follow"};
+const fieldNames = ["scope","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","gap-ms"];
+const configFields = [...fieldNames,"lesson","wpm-range","dit-key","dah-key","reset-keys","test-tone"];
+const text = (id,value) => { $(id).textContent=value; };
+const show = (id,visible) => { $(id).hidden=!visible; };
+const pad = n => String(n).padStart(2,"0");
+const pct = (a,b) => b ? Math.round(a/b*100)+"%" : "—";
+let course, profile, mode="receive", mapping=null, session=null, phase="idle";
+let keys={dit_key:"ControlLeft",dah_key:"ControlRight"};
+let buffer="", submitTimer=null, nextTimer=null, pending=null;
+let serial=0, saveQueue=Promise.resolve(), switching=false;
+let ctx=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
+
+async function api(path, options={}) {
+  const response=await fetch(path,{...options,headers:{"Content-Type":"application/json",...options.headers}});
+  let data; try {data=await response.json();} catch {throw new Error("Invalid server response");}
+  if(!response.ok) throw new Error(typeof data.detail==="string"?data.detail: data.detail?.map?.(x=>x.msg).join("; ")||"Request failed");
+  return data;
+}
+function post(path, body, method="POST"){return api(path,{method,body:JSON.stringify(body)});}
+function setError(message=""){
+  text("global-error",message);show("global-error",Boolean(message));
+  $("connection").classList.toggle("offline",Boolean(message));
+  $("connection").lastChild.textContent=message?" Error":" Connected";
+}
+function settingValues(){
+  const num=id=>Number($(id).value);
+  return {scope:$("scope").value, alphabet:$("alphabet").checked,numbers:$("numbers").checked,symbols:$("symbols").checked,
+    wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),gap_ms:num("gap-ms"),...keys};
+}
+function keyName(code){
+  return {ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",
+    AltLeft:"Left Alt",AltRight:"Right Alt",BracketLeft:"[",BracketRight:"]",Space:"Space",
+    Comma:",",Period:".",Slash:"/",Semicolon:";",Minus:"-"}[code] || code.replace(/^Key|^Digit/,"");
+}
+function updateKeyLabels(){
+  for(const [button,label,field] of [["dit-key","dit-label","dit_key"],["dah-key","dah-label","dah_key"]]){
+    text(button,mapping===field?"Press a key…":keyName(keys[field]));
+    $(button).classList.toggle("capturing",mapping===field);text(label,keyName(keys[field]));
+  }
+}
+function applySettings(s){
+  for (const id of fieldNames){
+    const value=s[id.replaceAll("-","_")], el=$(id);
+    if(value===undefined)continue;
+    if(el.type==="checkbox")el.checked=value;else el.value=value;
+  }
+  keys={dit_key:s.dit_key,dah_key:s.dah_key};$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");updateKeyLabels();
+}
+function saveSettings(){
+  if(!profile||switching)return;
+  const s=settingValues(), pid=profile.id;
+  if(!s.alphabet&&!s.numbers&&!s.symbols){setError("Select at least one character category.");return;}
+  saveQueue=saveQueue.catch(()=>{}).then(async()=>{
+    try{await post("/api/profiles/"+pid+"/settings",s,"PUT");if(profile?.id===pid){profile.settings=s;setError();}}
+    catch(e){if(profile?.id===pid)setError("Settings could not be saved: "+e.message);}
+  });
+}
+function poolFor(){
+  const s=settingValues(), learned=course.order.slice(0,Number($("lesson").value)+1);
+  let pool=s.scope==="free"?Object.values(course.categories).join(""):s.scope==="learned"?learned:learned.slice(-course.window);
+  const allowed=Object.entries(course.categories).filter(([k])=>s[k]).map(([,v])=>v).join("");
+  return [...pool].filter(c=>allowed.includes(c)).join("");
+}
+function renderPool(){
+  const s=settingValues(), pool=poolFor(), lesson=Number($("lesson").value);
+  show("lesson-setting",s.scope!=="free");text("pool-count",pool.length+" characters");
+  text("pool-description",s.scope==="free"?"Full alphabet, numbers and selected punctuation":s.scope==="learned"?"Cumulative review through lesson "+lesson:"Rolling course pool · new character highlighted");
+  $("characters").replaceChildren();
+  const stats=profile.stats[mode].characters;
+  for(const c of pool){
+    const el=document.createElement("span");el.className="character";el.textContent=c;
+    if(s.scope==="course" && (lesson===1?course.order.slice(0,2).includes(c):course.order[lesson]===c))el.classList.add("new");
+    const stat=stats[c];if(stat && stat.attempts>=3 && stat.correct/stat.attempts<.8)el.classList.add("weak");
+    el.title=stat?stat.correct+" / "+stat.attempts+" correct":"Not practiced yet";
+    $("characters").append(el);
+  }
+  if(!pool){const el=document.createElement("p");el.className="muted";el.textContent="No characters match your selection."; $("characters").append(el);}
+  $("start").disabled=!pool||switching;
+  text("lesson-kicker",s.scope==="free"?"FREE PRACTICE":"LESSON "+pad(lesson));
+  const eligible=s.scope==="course"&&s.alphabet&&s.numbers&&s.symbols&&lesson===profile.progress[mode].lesson&&!profile.progress[mode].mastered;
+  text("course-rule",eligible?"90% to advance":"Practice only · no lesson advancement");
+}
+function renderMetrics(){
+  for(const m of Object.keys(modeNames)){
+    const p=profile.progress[m];text(m+"-level",p.mastered?"✓":"L"+pad(p.lesson));
+  }
+  const p=profile.progress[mode], stats=profile.stats[mode];
+  $("progress-metric").replaceChildren(document.createTextNode(p.mastered?"37":String(p.lesson)),Object.assign(document.createElement("small"),{textContent:" / "+course.max_lesson}));
+  $("course-bar").style.width=((p.mastered?course.max_lesson:p.lesson-1)/course.max_lesson*100)+"%";
+  text("accuracy-metric",pct(stats.correct,stats.attempts));text("attempts-metric",stats.attempts?stats.correct+" / "+stats.attempts+" correct":"No attempts yet");
+  const answered=session?.answered||0,total=session?.total||Number($("rounds").value);
+  $("session-metric").replaceChildren(document.createTextNode(String(answered)),Object.assign(document.createElement("small"),{textContent:" / "+total}));
+  text("session-accuracy",answered?pct(session.correct,answered)+" correct":"Waiting to start");
+  $("session-bar").style.width=(answered/total*100)+"%";
+}
+function renderHistory(){
+  const root=$("history");root.replaceChildren();
+  if(!profile.history.length){const p=document.createElement("p");p.className="history-empty";p.textContent="Completed training sessions will appear here.";root.append(p);return;}
+  for(const s of profile.history.slice(0,7)){
+    const r=document.createElement("div");r.className="history-row";
+    const fields=[modeNames[s.mode],s.scope==="free"?"Free practice":"Lesson "+s.lesson,s.wpm+" WPM",pct(s.correct,s.total)];
+    fields.forEach((v,i)=>{const el=document.createElement(i===3?"strong":i===2?"small":"span");el.textContent=v;r.append(el);});root.append(r);
+  }
+}
+function populateLessons(){
+  $("lesson").replaceChildren();
+  for(let l=1;l<=course.max_lesson;l++){
+    const opt=document.createElement("option");opt.value=l;
+    opt.textContent="Lesson "+pad(l)+" · "+(l===1?"M, K":"+"+course.order[l]);$("lesson").append(opt);
+  }
+  $("lesson").value=profile.progress[mode].lesson;
+}
+function modeHelp(){
+  return {receive:"Type a single character after the tone.",send:"Key the displayed character; pause or press Enter to submit.",follow:"Listen first, then reproduce the pattern on the paddles."}[mode];
+}
+function setControls(active){
+  for(const id of configFields)$(id).disabled=active;
+  for(const el of document.querySelectorAll(".mode"))el.disabled=active;
+  $("profile-select").disabled=active;$("new-profile").disabled=active;
+}
+function setStage(stage){
+  phase=stage;
+  text("stage",({idle:"READY",starting:"STARTING",playing:"LISTEN",answer:"YOUR TURN",grading:"SAVING",feedback:"RESULT",error:"SAVE ERROR",complete:"COMPLETE"})[stage]||stage);
+  const active=!["idle","complete"].includes(stage);
+  setControls(active);
+  show("start",!active);show("stop",active);show("next",stage==="feedback");
+  show("skip",stage==="answer");show("replay",stage==="answer"&&mode!=="send");
+  show("retry",stage==="error");show("answer-ui",stage==="answer");$("stop").disabled=stage==="grading";
+  show("receive-answer",mode==="receive");show("paddle-answer",mode!=="receive");
+  $("receive-answer").disabled=stage!=="answer";$("signal").classList.toggle("playing",stage==="playing");
+}
+function renderIdle(){
+  session=null;pending=null;cancelInput();setStage("idle");
+  text("practice-title",modeNames[mode]+" practice");text("prompt-symbol","CW");show("prompt-symbol",true);show("signal",true);show("prompt-character",false);show("feedback",false);
+  text("prompt-heading",mode==="send"?"Key the character":"Listen to the character");
+  text("prompt-caption",mode==="follow"?"Hear a character and repeat its dit/dah pattern.":"Start a session to practice randomized characters from the selected pool.");
+  text("start","▶ Start session");text("mode-help",modeHelp());renderPool();renderMetrics();renderHistory();
+}
+function selectMode(next){
+  if(!profile||session&&!["idle","complete"].includes(phase))return;
+  mode=next;for(const btn of document.querySelectorAll(".mode")){btn.classList.toggle("active",btn.dataset.mode===mode);btn.setAttribute("aria-pressed",String(btn.dataset.mode===mode));}
+  populateLessons();renderIdle();
+}
+async function refreshProfiles(){
+  const list=await api("/api/profiles");$("profile-select").replaceChildren(new Option("Select profile",""));
+  for(const p of list)$("profile-select").add(new Option(p.name,p.id));
+  if(profile)$("profile-select").value=profile.id;
+}
+async function openProfile(id,name){
+  if(switching)return;switching=true;
+  try{
+    await saveQueue;cancelAll();
+    profile=name?await post("/api/profiles",{name}):await api("/api/profiles/"+id);
+    applySettings(profile.settings);localStorage.setItem("cw-profile",profile.id);text("avatar",profile.name.slice(0,2).toUpperCase());
+    text("greeting","Welcome, "+profile.name);show("welcome",false);show("dashboard",true);await refreshProfiles();
+    $("profile-dialog").close();setError();switching=false;selectMode(mode);
+  }catch(e){setError(e.message);}finally{switching=false;}
+}
+async function audioReady(){
+  if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctx.state!=="running")await ctx.resume();
+  if(ctx.state!=="running")throw new Error("Audio is blocked. Click Start or Test sidetone again.");
+}
+function toneAt(seconds, duration, settings){
+  const oscillator=ctx.createOscillator(),gain=ctx.createGain(),amp=settings.volume/100*.20;
+  oscillator.type="sine";oscillator.frequency.value=settings.tone;oscillator.connect(gain);gain.connect(ctx.destination);
+  const ramp=Math.min(.005,duration/4);
+  gain.gain.setValueAtTime(0,seconds);gain.gain.linearRampToValueAtTime(amp,seconds+ramp);
+  gain.gain.setValueAtTime(amp,seconds+duration-ramp);gain.gain.linearRampToValueAtTime(0,seconds+duration);
+  const item={oscillator,gain};activeAudio.push(item);oscillator.onended=()=>{activeAudio=activeAudio.filter(x=>x!==item);oscillator.disconnect();gain.disconnect();};
+  oscillator.start(seconds);oscillator.stop(seconds+duration+.001);
+}
+function stopAudio(){
+  clearTimeout(playbackTimer);playbackTimer=null;if(playbackResolve){const resolve=playbackResolve;playbackResolve=null;resolve(false);}
+  for(const item of activeAudio){try{item.gain.gain.cancelScheduledValues(ctx.currentTime);item.gain.gain.setValueAtTime(0,ctx.currentTime);item.oscillator.stop();}catch{}}
+  activeAudio=[];
+}
+async function playPattern(pattern,s){
+  await audioReady();stopAudio();const d=1.2/s.wpm;let t=ctx.currentTime+.04;
+  for(const symbol of pattern){const length=d*(symbol==="."?1:3);toneAt(t,length,s);t+=length+d;}
+  return new Promise(resolve=>{playbackResolve=resolve;playbackTimer=setTimeout(()=>{playbackResolve=null;resolve(true);},Math.max(0,(t-d-ctx.currentTime)*1000)+40);});
+}
+function cancelInput(){
+  clearTimeout(submitTimer);submitTimer=null;keyer.reset();buffer="";text("morse-buffer","· −");$("receive-answer").value="";
+  for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
+}
+function cancelAll(){serial++;clearTimeout(nextTimer);stopAudio();cancelInput();}
+const keyer=new PaddleKeyer({
+  unitMs:()=>1200/(session?.config.wpm||20),
+  onElement:(symbol,duration)=>{
+    if(phase!=="answer")return;
+    clearTimeout(submitTimer);submitTimer=null;buffer+=symbol;
+    text("morse-buffer",buffer.replaceAll(".","·").replaceAll("-","−"));
+    if(ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,session.config);
+    if(buffer.length>=12){keyer.reset();clearTimeout(submitTimer);submitTimer=setTimeout(()=>submit(buffer),duration+session.config.gap_ms);}
+  },
+  onIdle:()=>{if(buffer && phase==="answer"){clearTimeout(submitTimer);submitTimer=setTimeout(()=>submit(buffer),session.config.gap_ms);}}
+});
+function paddle(symbol,down){
+  if(mode==="receive"||phase!=="answer")return;
+  const id=symbol==="."?"dit-paddle":"dah-paddle";$(id).classList.toggle("pressed",down);
+  if(down){clearTimeout(submitTimer);submitTimer=null;if(buffer.length<12)keyer.press(symbol);}else keyer.release(symbol);
+}
+async function start(){
+  if(!profile||!poolFor()||!["idle","complete"].includes(phase))return;
+  const config=settingValues(), token=++serial;
+  try{
+    setStage("starting");show("feedback",false);text("prompt-heading","Starting session…");await audioReady();
+    await saveQueue;
+    const response=await post("/api/profiles/"+profile.id+"/sessions",{mode,lesson:Number($("lesson").value),settings:config});
+    if(token!==serial)return;
+    session={...response,config,answered:0,correct:0};setError();renderMetrics();await prompt(response.question);
+  }catch(e){if(token!==serial)return;setError(e.message);renderIdle();}
+}
+async function prompt(character){
+  if(!session)return;
+  const token=++serial;clearTimeout(nextTimer);cancelInput();session.question=character;
+  show("feedback",false);show("prompt-symbol",false);show("prompt-character",mode==="send");show("signal",mode!=="send");
+  text("prompt-character",mode==="send"?character:"");text("prompt-heading",mode==="send"?"Send this character":"Listen carefully");
+  text("prompt-caption",mode==="send"?"Use your dit and dah paddles.":"The character is played at "+session.config.wpm+" WPM.");
+  if(mode!=="send"){
+    setStage("playing");
+    try{const finished=await playPattern(course.morse[character],session.config);if(!finished||token!==serial)return;}
+    catch(e){if(token!==serial)return;setError(e.message);endSession();return;}
+  }
+  if(token!==serial)return;
+  setStage("answer");text("prompt-heading",mode==="receive"?"What did you hear?":mode==="send"?"Send this character":"Repeat the pattern");
+  text("prompt-caption",mode==="receive"?"Type your answer.":mode==="send"?"Hold or tap the paddles, then pause.":"Use the paddles to reproduce what you heard.");
+  if(mode==="receive")$("receive-answer").focus();else document.activeElement?.blur();
+}
+async function submit(value){
+  if(!["answer","error"].includes(phase)||!session)return;
+  if(phase==="answer")pending={index:session.answered,answer:value};
+  const token=++serial;cancelInput();stopAudio();setStage("grading");
+  try{
+    const result=await post("/api/profiles/"+profile.id+"/sessions/"+session.id+"/answer",pending);
+    if(token!==serial)return;
+    pending=null;session.answered=result.answered;session.correct=result.correct;session.next=result.next;
+    renderMetrics();setError();const a=result.result;
+    show("feedback",true);$("feedback").className="feedback "+(a.correct?"good":"bad");
+    text("feedback",(a.correct?"Correct!":"Expected: "+a.character+"   "+course.morse[a.character].replaceAll(".","·").replaceAll("-","−"))+(a.correct?"   "+a.character:""));
+    show("prompt-character",true);show("signal",false);text("prompt-character",a.character);
+    text("prompt-heading",a.correct?"Nice copy":"Keep practicing");text("prompt-caption",a.correct?"":"The next character is a fresh chance.");
+    if(result.done){
+      profile=result.profile;applySettings(profile.settings);populateLessons();
+      setStage("complete");renderMetrics();renderHistory();renderPool();
+      text("prompt-heading",result.passed?"Session passed!":"Session complete");
+      text("prompt-caption",result.advanced?(profile.progress[mode].mastered?"Course mastered in this mode.":"Lesson unlocked: "+profile.progress[mode].lesson):result.passed?"Passing score achieved.":"Aim for 90% in a full course session.");
+      text("feedback",result.correct+" / "+result.total+" correct ("+pct(result.correct,result.total)+")");
+      text("start","▶ New session");text("stage","COMPLETE");
+    }else{
+      setStage("feedback");nextTimer=setTimeout(()=>{if(phase==="feedback"&&session?.next)prompt(session.next);},a.correct?850:1800);
+    }
+  }catch(e){
+    if(token!==serial)return;setError("Answer not confirmed: "+e.message);setStage("error");text("prompt-heading","Could not save answer");text("prompt-caption","Retry to continue without counting the attempt twice.");
+  }
+}
+function endSession(){
+  if(phase==="grading")return; // wait for the current write to resolve
+  cancelAll();renderIdle();
+  api("/api/profiles/"+profile.id).then(p=>{if(profile?.id===p.id && phase==="idle"){profile=p;renderMetrics();renderHistory();renderPool();}}).catch(e=>setError(e.message));
+}
+function settingChanged(){
+  if(!profile||!["idle","complete"].includes(phase))return;
+  const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");
+  if(phase==="complete")renderIdle();else{renderPool();renderMetrics();}
+  saveSettings();
+}
+function cancelMapping(){
+  if(!mapping)return;mapping=null;updateKeyLabels();text("key-hint","Select either binding to capture a new keyboard key.");
+}
+document.addEventListener("keydown",e=>{
+  if(mapping){
+    e.preventDefault();e.stopPropagation();
+    if(e.code==="Escape"){cancelMapping();return;}
+    if(["Enter","Tab","Unidentified"].includes(e.code)||e.repeat){text("key-hint","Choose a different physical key (Enter and Tab are reserved).");return;}
+    const other=mapping==="dit_key"?"dah_key":"dit_key";
+    if(e.code===keys[other]){text("key-hint","Dit and dah must have different bindings.");return;}
+    keys[mapping]=e.code;cancelMapping();saveSettings();return;
+  }
+  if(phase!=="answer")return;
+  if(mode!=="receive"){
+    const symbol=e.code===keys.dit_key?".":e.code===keys.dah_key?"-":null;
+    if(symbol){e.preventDefault();e.stopPropagation();if(!e.repeat)paddle(symbol,true);return;}
+    if(e.code==="Enter"&&buffer){e.preventDefault();submit(buffer);}
+    if(e.code==="Backspace"&&buffer){e.preventDefault();cancelInput();}
+  }else if(!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1&&course.morse[e.key.toUpperCase()]){
+    e.preventDefault();$("receive-answer").value=e.key.toUpperCase();submit(e.key);
+  }
+});
+document.addEventListener("keyup",e=>{
+  if(mode!=="receive" && [keys.dit_key,keys.dah_key].includes(e.code)){
+    e.preventDefault();paddle(e.code===keys.dit_key?".":"-",false);
+  }
+});
+window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){cancelInput();stopAudio();}});
+for(const [id,symbol] of [["dit-paddle","."],["dah-paddle","-"]]){
+  const el=$(id);el.addEventListener("pointerdown",e=>{e.preventDefault();el.setPointerCapture(e.pointerId);paddle(symbol,true);});
+  for(const event of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(event,e=>{e.preventDefault();paddle(symbol,false);});
+}
+$("receive-answer").addEventListener("input",e=>{if(phase==="answer"&&e.target.value)submit(e.target.value.slice(-1));});
+for(const btn of document.querySelectorAll(".mode"))btn.addEventListener("click",()=>selectMode(btn.dataset.mode));
+for(const id of fieldNames)$(id).addEventListener("change",settingChanged);
+$("lesson").addEventListener("change",()=>{if(phase==="complete")renderIdle();else renderPool();});
+$("wpm-range").addEventListener("input",()=>{$("wpm").value=$("wpm-range").value;});$("wpm-range").addEventListener("change",settingChanged);
+$("volume").addEventListener("input",()=>text("volume-value",$("volume").value+"%"));
+for(const [id,field] of [["dit-key","dit_key"],["dah-key","dah_key"]])$(id).addEventListener("click",()=>{mapping=field;updateKeyLabels();text("key-hint","Press the new key, or Escape to cancel.");});
+$("reset-keys").addEventListener("click",()=>{keys={dit_key:"ControlLeft",dah_key:"ControlRight"};cancelMapping();updateKeyLabels();saveSettings();});
+$("test-tone").addEventListener("click",async()=>{try{await playPattern(".-",settingValues());}catch(e){setError(e.message);}});
+$("start").addEventListener("click",()=>{cancelMapping();start();});
+$("stop").addEventListener("click",endSession);$("replay").addEventListener("click",()=>prompt(session.question));$("skip").addEventListener("click",()=>submit(""));
+$("next").addEventListener("click",()=>{if(phase==="feedback"&&session?.next)prompt(session.next);});
+$("retry").addEventListener("click",()=>submit(pending.answer));$("clear-input").addEventListener("click",()=>{cancelInput();stopAudio();});$("submit-input").addEventListener("click",()=>{if(buffer)submit(buffer);});
+$("profile-select").addEventListener("change",()=>{const id=$("profile-select").value;if(id)openProfile(id);});
+$("new-profile").addEventListener("click",()=>{$("dialog-name").value="";$("profile-dialog").showModal();$("dialog-name").focus();});
+$("cancel-profile").addEventListener("click",()=>$("profile-dialog").close());
+$("profile-form").addEventListener("submit",e=>{e.preventDefault();openProfile(null,$("profile-name").value.trim());});
+$("dialog-form").addEventListener("submit",e=>{e.preventDefault();openProfile(null,$("dialog-name").value.trim());});
+(async()=>{
+  try{course=await api("/api/course");await refreshProfiles();const previous=localStorage.getItem("cw-profile");if(previous&&[...$("profile-select").options].some(o=>o.value===previous))await openProfile(previous);}
+  catch(e){setError("Could not connect to CW Trainer: "+e.message);}
+})();

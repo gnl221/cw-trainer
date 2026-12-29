@@ -1,0 +1,9 @@
+services:
+  cw-trainer:
+    image: ghcr.io/gnl221/cw-trainer:latest
+    container_name: cw-trainer
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
