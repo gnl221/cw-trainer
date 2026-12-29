@@ -249,6 +249,26 @@ class TrainerTests(unittest.TestCase):
         self.assertIsNone(self.start("receive",adaptive=False)["adaptive_weights"])
         self.assertEqual(self.start("send",adaptive=True)["adaptive_weights"],{"M":2.5,"K":2.5})
 
+    def test_keying_mode_persistence_and_comparison(self):
+        self.assertEqual(self.profile["settings"]["keying_mode"],"iambic_a")
+        s=self.start("send",keying_mode="iambic_b")
+        self.answer(s["id"],0,MORSE[s["question"]],900)
+        p=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertEqual(p["settings"]["keying_mode"],"iambic_b")
+        self.assertEqual(p["latest"]["send"]["keying_mode"],"iambic_b")
+        self.assertEqual(self.start("send",keying_mode="iambic_b")["comparison"]["avg_ms"],900)
+        self.assertIsNone(self.start("send",keying_mode="straight")["comparison"]["avg_ms"])
+        self.assertIsNone(self.start("send",keying_mode="iambic_a")["comparison"]["avg_ms"])
+        r=self.start("receive",keying_mode="straight")
+        self.answer(r["id"],0,r["question"],500)
+        self.assertEqual(self.start("receive",keying_mode="iambic_a")["comparison"]["avg_ms"],500)
+        settings=Settings().model_dump();settings.pop("keying_mode")
+        with db() as con:
+            con.execute("UPDATE profiles SET settings=? WHERE id=?",(json.dumps(settings),self.pid))
+        self.assertEqual(self.client.get(f"/api/profiles/{self.pid}").json()["settings"]["keying_mode"],"iambic_a")
+        settings["keying_mode"]="invalid"
+        self.assertEqual(self.client.put(f"/api/profiles/{self.pid}/settings",json=settings).status_code,422)
+
     def test_profile_isolation(self):
         s=self.start()
         other=self.client.post("/api/profiles",json={"name":"another"}).json()

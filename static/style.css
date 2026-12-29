@@ -47,3 +47,23 @@ main{max-width:1440px;margin:0 auto;padding:26px clamp(16px,4vw,48px) 45px}.head
 .game-dialog .hint{text-align:center;margin:6px 0 0}.game-toolbar button{white-space:nowrap}
 @media(max-width:720px){.heading-actions{gap:6px}.heading-actions .pill{display:none}.heading-actions button{font-size:11px;padding:7px 9px}.game-dialog{padding:14px}.game-header h2{font-size:20px}.game-header .secondary{padding:6px 8px;font-size:11px}.game-hud{gap:5px}.game-hud>div{padding:6px}.game-hud strong{font-size:12px}.game-hud small{font-size:10px}.game-enemy{width:33px;height:29px;font-size:18px}.game-field{height:270px}.game-toolbar{gap:7px}}
 @media(prefers-reduced-motion:reduce){.game-lane.shot:after{animation:none;opacity:0}}
+
+/* Keying method and continuous decoding. */
+.paddles.single-key{grid-template-columns:1fr}
+.single-key .paddle strong{font-size:20px;letter-spacing:1px}
+.free-send-dialog{max-width:700px;width:calc(100% - 28px);max-height:calc(100dvh - 28px);overflow:auto}
+.free-send-dialog h2{font-size:25px}
+.free-send-dialog .panel-header p{margin:4px 0 0;font-size:12px}
+.free-send-settings{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:12px 0}
+.free-send-settings label{display:flex;align-items:center;gap:6px;color:var(--muted);font-size:12px}
+.free-send-settings label small{display:block}
+.free-send-settings input[type=number]{width:74px;background:var(--field);color:var(--text);border:1px solid var(--border);border-radius:7px;padding:6px 8px}
+.free-result{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:150px;padding:15px;background:var(--field);border:1px solid var(--border);border-radius:10px;gap:4px}
+.free-result strong{font:700 clamp(37px,7vw,64px) ui-monospace,monospace;color:var(--accent)}
+.free-result strong.valid{color:var(--green)}.free-result strong.invalid{color:var(--red);font-size:32px}
+.free-result .muted{font-size:13px;text-align:center;overflow-wrap:anywhere}
+.free-input{max-width:430px;margin:14px auto 8px}
+.free-transcript-heading{margin-top:15px;margin-bottom:6px}
+.free-transcript{min-height:90px;max-height:145px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--border);border-radius:9px;padding:13px;color:var(--text);font:600 20px/1.6 ui-monospace,monospace}
+.free-transcript.empty{color:var(--muted);font:13px/1.5 system-ui,sans-serif}
+@media(max-width:720px){.free-send-dialog{padding:14px}.free-send-dialog h2{font-size:21px}.free-send-dialog .panel-header button{font-size:11px}.free-send-dialog .panel-header{align-items:flex-start}.free-send-dialog .free-transcript-heading{flex-wrap:wrap;align-items:center}.free-send-dialog .text-btn{font-size:11px}}

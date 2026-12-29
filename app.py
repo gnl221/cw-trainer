@@ -48,6 +48,7 @@ class Settings(BaseModel):
     volume: int = Field(default=50, ge=0, le=100)
     auto_submit: bool = False
     gap_ms: int = Field(default=700, ge=250, le=2500)
+    keying_mode: Literal["iambic_a", "iambic_b", "straight"] = "iambic_a"
     dit_key: str = Field(default="ControlLeft", min_length=1, max_length=40)
     dah_key: str = Field(default="ControlRight", min_length=1, max_length=40)
     rounds: Literal[25, 50, 75, 100, 150] = 25
@@ -250,9 +251,11 @@ def visible_sessions(con, pid, mode=None):
 
 
 def comparable(mode, first, second):
-    # Compare like with like. Auto-submit and manual paddle timing differ.
+    # Compare like with like: keying method affects response time as well.
     return first["wpm"] == second["wpm"] and (
-        mode == "receive" or first.get("auto_submit", False) == second.get("auto_submit", False))
+        mode == "receive" or (
+            first.get("auto_submit", False) == second.get("auto_submit", False)
+            and first.get("keying_mode", "iambic_a") == second.get("keying_mode", "iambic_a")))
 
 
 def mode_baselines(con, pid, mode, settings):
@@ -281,6 +284,7 @@ def profile_data(con, pid):
         if answers and latest[mode] is None:
             latest[mode] = {"stats": summarize_answers(answers), "comparison": empty_stats(),
                             "wpm": config["wpm"], "auto_submit": config.get("auto_submit", False),
+                            "keying_mode": config.get("keying_mode", "iambic_a"),
                             "adaptive": config.get("adaptive", False),
                             "lesson": row["lesson"], "complete": bool(row["finished"]),
                             "_id": row["id"]}
@@ -307,7 +311,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.3.0")
+app = FastAPI(title="CW Trainer", version="0.4.0")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 

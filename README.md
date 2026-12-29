@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.3.0 alpha** — rolling response averages, adaptive practice, and Morse Invaders.
+**v0.4.0 alpha** — Iambic A, Iambic B, straight key and free-send decoder.
 
 ## Features
 
@@ -24,9 +24,10 @@ keys such as brackets are good alternatives.
 
 - Local audio synthesis, adjustable character speed (5–45 WPM, default 20),
   tone (300–1200 Hz, default 650), and volume.
-- Paddle taps create a full element; held paddles repeat at the character speed.
-  Squeezing both alternates; rapid discrete taps are queued in order. This is a
-  simple iambic-style keyer, not a certified implementation of Iambic A or B.
+- Select Iambic A, Iambic B or straight-key input in Keyer settings. Paddle taps
+  create a full element; held paddles repeat and a dual-paddle squeeze alternates.
+  Rapid isolated taps remain queued. Iambic B adds an opposite element after
+  squeeze release; A stops after the current element.
 - Press Space or Enter to submit a complete paddle character (default). Queued taps
   finish before grading. Optional auto-submit after a configurable pause can be
   enabled per profile. Backspace clears the buffer. On-screen paddle buttons also work.
@@ -179,8 +180,8 @@ characters are shown first.
   their timing in the session data, but contribute only to accuracy in the
   displayed summaries. Skips and previous untimed data never contribute a
   fabricated time.
-- Green ↑ shows faster responses versus up to 20 previous correct timed responses at the same WPM
-  and submit mode; red ↓ shows slower. No comparable prior data shows a dash;
+- Green ↑ shows faster responses versus up to 20 previous correct timed responses at the same WPM,
+  keying method and submit mode (keying/submit settings do not affect Receive); red ↓ shows slower. No comparable prior data shows a dash;
   changes below 1% are treated as unchanged. Sample counts indicate reliability.
 - Pause lesson stops the response clock and audio. Resume preserves the answers
   already keyed; interrupted prompt audio restarts from the beginning.
@@ -191,6 +192,46 @@ characters are shown first.
   historical session data.
 - Existing databases upgrade automatically; old length settings of 10, 20 or
   30 become 25. Existing measured response times are reused; earlier untimed responses remain untimed.
+
+## Keying methods
+
+Choose the method in **Keyer settings**. The profile remembers this selection
+and both physical key bindings. Existing profiles default to Iambic A.
+
+| Method | Input | Squeeze release |
+| --- | --- | --- |
+| Iambic A | Dit and dah paddles; alternating while squeezed | Finish current element and stop |
+| Iambic B | Dit and dah paddles; alternating while squeezed | Finish current element, add one opposite element, then stop |
+| Straight key | Configured dit/straight-key binding only | Not applicable |
+
+The software keyer supports element memory for rapid separate taps and a brief
+opposite-paddle closure. The browser's key event resolution and USB HID polling
+affect exact squeeze boundaries; these are software implementations, not certified
+hardware keyers. A forced release on pause, focus loss, clearing, or explicit
+submission stops repetition without simulating a new physical squeeze release.
+
+In straight-key mode, key-down starts a continuous sidetone and key-up ends it.
+The app measures the actual mark duration with a monotonic clock. The selected WPM
+sets a nominal dit unit of 1200/WPM milliseconds; a mark under two units is a dit
+and a mark of two units or longer is a dah. At 20 WPM the threshold is 120 ms.
+Set WPM to match your own sending speed; the decoder does not yet estimate speed
+automatically. The dah binding is ignored but remains saved for paddle use.
+The incomplete mark is discarded if you pause or lose focus while holding it.
+A character can be submitted only after the straight key is released. Send,
+Follow and Morse Invaders all support the three methods. Previous historical
+sessions without a stored keying method are treated as Iambic A for comparisons.
+
+## Free send
+
+Open **Free send** from the dashboard. There is no prompt, character pool
+restriction or score. Send a complete Morse character; by default it decodes
+automatically after a pause, with an independently adjustable pause duration.
+Disable auto-decode to submit manually with Space or Enter. Backspace clears the
+current input. The latest decoded character and Morse pattern are displayed,
+and characters accumulate in a transcript. A pattern outside the supported
+alphabet, digits and punctuation displays **Invalid** and is appended as
+`[invalid]`. Word space and Clear text are available. The transcript is temporary;
+free-send practice does not alter lesson statistics or progression.
 
 ## Adaptive practice
 

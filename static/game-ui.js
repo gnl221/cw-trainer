@@ -18,7 +18,7 @@
   }
   function scheduleSubmit(){
     cancelTimer();
-    if(isRunning()&&config.auto_submit&&buffer&&document.hasFocus())
+    if(isRunning()&&config.auto_submit&&buffer&&!keyer.busy&&document.hasFocus())
       timer=setTimeout(()=>requestSubmit(),config.gap_ms);
   }
   function commit(){
@@ -35,23 +35,26 @@
     if(game.status==="won")finish();
   }
   function requestSubmit(){
-    if(!isRunning()||!buffer||queuedSubmit)return;
+    if(!isRunning()||!buffer||queuedSubmit||keyer.straightDown)return;
     cancelTimer();
     if(keyer.busy){queuedSubmit=true;keyer.releaseAll();unpress();}
     else commit();
   }
   const keyer=new PaddleKeyer({
     unitMs:()=>1200/(config?.wpm||20),
+    mode:()=>config?.keying_mode||"iambic_a",
+    onKeyDown:()=>{try{startStraightTone(config);}catch{}},
+    onKeyUp:stopStraightTone,
     onElement:(symbol,duration)=>{
       if(!isRunning())return;
       cancelTimer();buffer+=symbol;updateBuffer();
-      try{if(ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,config);}catch{}
+      try{if(config.keying_mode!=="straight"&&ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,config);}catch{}
       if(buffer.length>=12){keyer.reset();if(queuedSubmit)commit();else scheduleSubmit();}
     },
     onIdle:()=>{if(queuedSubmit)commit();else scheduleSubmit();}
   });
   function paddle(symbol,down){
-    if(!isRunning())return;
+    if(!isRunning()||(config.keying_mode==="straight"&&symbol!=="."))return;
     $(symbol==="."?"game-dit":"game-dah").classList.toggle("pressed",down&&!queuedSubmit);
     if(down&&!queuedSubmit){cancelTimer();if(buffer.length+keyer.memory.length<12)keyer.press(symbol);}
     else if(!down)keyer.release(symbol);
@@ -144,8 +147,8 @@
     config=settingValues();pool=poolFor();game=null;
     reverse=Object.fromEntries(Object.entries(course.morse).map(([c,pattern])=>[pattern,c]));
     text("game-pool",pool?"Character pool: "+[...pool].join("  ")+" · "+config.wpm+" WPM":"No characters selected. Change your training pool first.");
-    text("game-dit-label",keyName(config.dit_key));text("game-dah-label",keyName(config.dah_key));
-    text("game-help",(config.auto_submit?"Auto-submit after "+config.gap_ms+" ms, or press Space / Enter.":"Press Space or Enter after each character.")+" Game results do not affect lesson statistics.");
+    configureKeyButtons("game-dit","game-dah","game-dit-symbol","game-dit-label","game-dah-label",config);
+    text("game-help",keyingNames[config.keying_mode]+" · "+(config.auto_submit?"Auto-submit after "+config.gap_ms+" ms, or press Space / Enter.":"Press Space or Enter after each character.")+" Game results do not affect lesson statistics.");
     text("game-score","0 / "+$("game-goal").value);text("game-command","Select column");text("game-selected","—");text("game-misses","0");
     buildField();status("Ready to launch.");dialog.showModal();configureControls();
   });
@@ -160,8 +163,10 @@
   for(const [id,symbol] of [["game-dit","."],["game-dah","-"]]){
     const el=$(id);
     el.addEventListener("pointerdown",e=>{e.preventDefault();el.setPointerCapture(e.pointerId);paddle(symbol,true);});
-    for(const event of ["pointerup","pointercancel","lostpointercapture"])
-      el.addEventListener(event,e=>{e.preventDefault();paddle(symbol,false);});
+    el.addEventListener("pointerup",e=>{e.preventDefault();paddle(symbol,false);});
+    for(const event of ["pointercancel","lostpointercapture"])el.addEventListener(event,e=>{
+      e.preventDefault();if(el.classList.contains("pressed")){keyer.releaseAll();unpress();if(!keyer.busy)scheduleSubmit();}
+    });
   }
   document.addEventListener("keydown",e=>{
     if(!isRunning())return;

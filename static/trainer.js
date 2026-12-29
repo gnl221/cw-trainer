@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const modeNames = {receive:"Receive", send:"Send", follow:"Follow"};
-const fieldNames = ["scope","adaptive","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","auto-submit","gap-ms"];
+const fieldNames = ["scope","adaptive","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","keying-mode","auto-submit","gap-ms"];
 const configFields = [...fieldNames,"lesson","wpm-range","dit-key","dah-key","reset-keys","test-tone"];
 const text = (id,value) => { $(id).textContent=value; };
 const show = (id,visible) => { $(id).hidden=!visible; };
@@ -14,7 +14,7 @@ const responseClock=new ResponseClock();
 let pausedFrom=null, autoElapsed=null;
 const reservedKeys=new Set(["Space","Enter","NumpadEnter","Backspace","Tab","Escape","Unidentified"]);
 let serial=0, saveQueue=Promise.resolve(), switching=false;
-let ctx=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
+let ctx=null, straightAudio=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
 
 async function api(path, options={}) {
   const response=await fetch(path,{...options,headers:{"Content-Type":"application/json",...options.headers}});
@@ -31,18 +31,30 @@ function setError(message=""){
 function settingValues(){
   const num=id=>Number($(id).value);
   return {scope:$("scope").value, adaptive:$("adaptive").checked, alphabet:$("alphabet").checked,numbers:$("numbers").checked,symbols:$("symbols").checked,
-    wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),auto_submit:$("auto-submit").checked,gap_ms:num("gap-ms"),...keys};
+    keying_mode:$("keying-mode").value,wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),auto_submit:$("auto-submit").checked,gap_ms:num("gap-ms"),...keys};
 }
 function keyName(code){
   return {ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",
     AltLeft:"Left Alt",AltRight:"Right Alt",BracketLeft:"[",BracketRight:"]",Space:"Space",
     Comma:",",Period:".",Slash:"/",Semicolon:";",Minus:"-"}[code] || code.replace(/^Key|^Digit/,"");
 }
+const keyingNames={iambic_a:"Iambic A",iambic_b:"Iambic B",straight:"Straight key"};
+function configureKeyButtons(ditButton,dahButton,ditSymbol,ditLabel,dahLabel,s){
+  const straight=s.keying_mode==="straight";
+  show(dahButton,!straight);
+  $(ditButton).parentElement.classList.toggle("single-key",straight);
+  text(ditSymbol,straight?"KEY":"·");
+  text(ditLabel,keyName(s.dit_key));text(dahLabel,keyName(s.dah_key));
+}
 function updateKeyLabels(){
-  for(const [button,label,field] of [["dit-key","dit-label","dit_key"],["dah-key","dah-label","dah_key"]]){
+  for(const [button,field] of [["dit-key","dit_key"],["dah-key","dah_key"]]){
     text(button,mapping===field?"Press a key…":keyName(keys[field]));
-    $(button).classList.toggle("capturing",mapping===field);text(label,keyName(keys[field]));
+    $(button).classList.toggle("capturing",mapping===field);
   }
+  const s=settingValues(),straight=s.keying_mode==="straight";
+  text("dit-mapping-label",straight?"Straight key":"Dit ·");show("dah-mapping",!straight);
+  text("keying-help",straight?"Hold the dit binding for the actual tone length. Dah binding is unused.":s.keying_mode==="iambic_b"?"Squeeze release adds one alternating element.":"Squeeze release finishes the current element.");
+  configureKeyButtons("dit-paddle","dah-paddle","dit-symbol","dit-label","dah-label",s);
 }
 function applySettings(s){
   for (const id of fieldNames){
@@ -139,7 +151,7 @@ function renderTiming(){
   text("session-average",formatTime(current.avg_ms));
   text("running-average",formatTime(running.avg_ms));
   const config=session?.config||last;
-  text("timing-description",config?"Correct answers · "+config.wpm+" WPM"+(mode!=="receive"?(config.auto_submit?" · auto submit":" · manual submit"):""):"Correct answers only · selected mode");
+  text("timing-description",config?"Correct answers · "+config.wpm+" WPM"+(mode!=="receive"?" · "+keyingNames[config.keying_mode||"iambic_a"]+(config.auto_submit?" · auto submit":" · manual submit"):""):"Correct answers only · selected mode");
   const pool=session?.pool||poolFor();
   const chars=[...new Set([...pool,...Object.keys(current.characters||{})])];
   chars.sort((a,b)=>((current.characters[b]?.avg_ms??runningChar(b)?.avg_ms??-1)-(current.characters[a]?.avg_ms??runningChar(a)?.avg_ms??-1))||a.localeCompare(b));
@@ -203,7 +215,7 @@ function setControls(active){
   for(const id of configFields)$(id).disabled=active;
   $("gap-ms").disabled=active||!$("auto-submit").checked; $("auto-speed").disabled=active||$("adaptive").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
-  $("open-game").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
+  $("open-game").disabled=active; $("open-free-send").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
 }
 function setStage(stage){
   phase=stage;
@@ -259,7 +271,27 @@ function toneAt(seconds, duration, settings){
   const item={oscillator,gain};activeAudio.push(item);oscillator.onended=()=>{activeAudio=activeAudio.filter(x=>x!==item);oscillator.disconnect();gain.disconnect();};
   oscillator.start(seconds);oscillator.stop(seconds+duration+.001);
 }
+function startStraightTone(settings){
+  stopStraightTone();
+  if(!ctx||ctx.state!=="running")return;
+  const oscillator=ctx.createOscillator(),gain=ctx.createGain(),now=ctx.currentTime;
+  oscillator.type="sine";oscillator.frequency.value=settings.tone;
+  oscillator.connect(gain);gain.connect(ctx.destination);
+  gain.gain.setValueAtTime(0,now);gain.gain.linearRampToValueAtTime(settings.volume/100*.20,now+.005);
+  oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};
+  straightAudio={oscillator,gain};oscillator.start(now);
+}
+function stopStraightTone(){
+  if(!straightAudio)return;
+  const {oscillator,gain}=straightAudio;straightAudio=null;
+  try{
+    const now=ctx.currentTime;
+    gain.gain.cancelAndHoldAtTime?gain.gain.cancelAndHoldAtTime(now):gain.gain.cancelScheduledValues(now);
+    gain.gain.linearRampToValueAtTime(0,now+.005);oscillator.stop(now+.006);
+  }catch{try{oscillator.stop();}catch{}}
+}
 function stopAudio(){
+  stopStraightTone();
   clearTimeout(playbackTimer);playbackTimer=null;if(playbackResolve){const resolve=playbackResolve;playbackResolve=null;resolve(false);}
   for(const item of activeAudio){try{item.gain.gain.cancelScheduledValues(ctx.currentTime);item.gain.gain.setValueAtTime(0,ctx.currentTime);item.oscillator.stop();}catch{}}
   activeAudio=[];
@@ -282,13 +314,13 @@ function cancelInput(){
 function cancelAll(){serial++;clearTimeout(nextTimer);stopAudio();cancelInput();responseClock.reset();pausedFrom=null;}
 function scheduleAutoSubmit(){
   cancelSubmitTimer();
-  if(buffer && phase==="answer" && session.config.auto_submit && document.hasFocus()){
+  if(buffer && phase==="answer" && !keyer.busy && session.config.auto_submit && document.hasFocus()){
     if(autoElapsed===null)autoElapsed=responseClock.elapsed();
     submitTimer=setTimeout(()=>submit(buffer,autoElapsed),session.config.gap_ms);
   }
 }
 function requestPaddleSubmit(){
-  if(mode==="receive"||phase!=="answer"||!buffer||submitRequested)return;
+  if(mode==="receive"||phase!=="answer"||!buffer||submitRequested||keyer.straightDown)return;
   cancelSubmitTimer();responseClock.pause();$("pause").disabled=true;
   if(keyer.busy){
     // Let every tap already in the queue reach the answer buffer before grading.
@@ -297,13 +329,16 @@ function requestPaddleSubmit(){
 }
 const keyer=new PaddleKeyer({
   unitMs:()=>1200/(session?.config.wpm||20),
+  mode:()=>session?.config.keying_mode||"iambic_a",
+  onKeyDown:()=>{try{startStraightTone(session.config);}catch(e){console.warn("CW sidetone:",e);}},
+  onKeyUp:stopStraightTone,
   onElement:(symbol,duration)=>{
     if(phase!=="answer")return;
     cancelSubmitTimer();autoElapsed=null;
     buffer+=symbol;
     text("morse-buffer",buffer.replaceAll(".","·").replaceAll("-","−"));
     // A sidetone problem must never interrupt input capture.
-    try{if(ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,session.config);}
+    try{if(session.config.keying_mode!=="straight"&&ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,session.config);}
     catch(e){console.warn("CW sidetone:",e);}
     if(buffer.length>=12){
       keyer.reset();
@@ -316,7 +351,7 @@ const keyer=new PaddleKeyer({
   }
 });
 function paddle(symbol,down){
-  if(mode==="receive"||phase!=="answer")return;
+  if(mode==="receive"||phase!=="answer"||(session.config.keying_mode==="straight"&&symbol!=="."))return;
   const id=symbol==="."?"dit-paddle":"dah-paddle";$(id).classList.toggle("pressed",down);
   if(down&&!submitRequested){cancelSubmitTimer();autoElapsed=null;if(buffer.length+keyer.memory.length<12)keyer.press(symbol);}
   else if(!down)keyer.release(symbol);
@@ -337,7 +372,7 @@ async function prompt(character,keepElapsed=false){
   const token=++serial;clearTimeout(nextTimer);cancelInput();if(keepElapsed)responseClock.pause();else responseClock.reset();session.question=character;
   show("feedback",false);show("prompt-symbol",false);show("prompt-character",mode==="send");show("signal",mode!=="send");
   text("prompt-character",mode==="send"?character:"");text("prompt-heading",mode==="send"?"Send this character":"Listen carefully");
-  text("prompt-caption",mode==="send"?"Use your dit and dah paddles.":"The character is played at "+session.config.wpm+" WPM.");
+  text("prompt-caption",mode==="send"?(session.config.keying_mode==="straight"?"Use your straight key.":"Use your dit and dah paddles.") :"The character is played at "+session.config.wpm+" WPM.");
   if(mode!=="send"){
     setStage("playing");
     try{const finished=await playPattern(course.morse[character],session.config,token);if(!finished||token!==serial)return;}
@@ -408,6 +443,7 @@ function endSession(){
 function settingChanged(){
   if(!profile||!["idle","complete"].includes(phase))return;
   const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");$("gap-ms").disabled=!s.auto_submit; $("auto-speed").disabled=s.adaptive;
+  cancelMapping();updateKeyLabels();
   if(phase==="complete")renderIdle();else{renderPool();renderMetrics();renderTiming();}
   saveSettings();
 }
@@ -448,7 +484,10 @@ window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){
 window.addEventListener("focus",()=>{if(phase==="answer"&&mode!=="receive"&&!keyer.busy)scheduleAutoSubmit();});
 for(const [id,symbol] of [["dit-paddle","."],["dah-paddle","-"]]){
   const el=$(id);el.addEventListener("pointerdown",e=>{e.preventDefault();el.setPointerCapture(e.pointerId);paddle(symbol,true);});
-  for(const event of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(event,e=>{e.preventDefault();paddle(symbol,false);});
+  el.addEventListener("pointerup",e=>{e.preventDefault();paddle(symbol,false);});
+  for(const event of ["pointercancel","lostpointercapture"])el.addEventListener(event,e=>{
+    e.preventDefault();if(el.classList.contains("pressed")){keyer.releaseAll();for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");if(!keyer.busy)scheduleAutoSubmit();}
+  });
 }
 $("receive-answer").addEventListener("input",e=>{if(phase==="answer"&&e.target.value)submit(e.target.value.slice(-1));});
 for(const btn of document.querySelectorAll(".mode"))btn.addEventListener("click",()=>selectMode(btn.dataset.mode));
