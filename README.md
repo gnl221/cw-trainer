@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.2.0 alpha** — per-character response-time statistics, pause/resume, per-mode stat resets and longer sessions.
+**v0.3.0 alpha** — rolling response averages, adaptive practice, and Morse Invaders.
 
 ## Features
 
@@ -60,9 +60,9 @@ randomized rather than copied from the videos.
 A full lesson session with all three categories enabled and at least 90% accuracy
 advances the selected mode's current lesson. Other lessons can be selected manually
 for practice without advancing it. Progress in one mode does not change another.
-Cumulative review and free practice never advance the course. Free practice also
+Cumulative review, free practice and adaptive practice never advance the course. Free practice also
 includes X and 6, which are not listed in the 37 published lessons, plus common
-additional punctuation (= + - @). Auto-speed can apply to any passed session.
+additional punctuation (= + - @). Auto-speed can apply to any passed non-adaptive session.
 
 ## Quick start: Docker from source
 
@@ -163,9 +163,10 @@ affect exact paddle timing; test with your hardware.
 ## Response timing and profile statistics
 
 The panel below the practice characters displays a live session average and a
-weighted running average (total correct response time divided by the number of
-timed correct answers), separately for Receive, Send and Follow. Each character
-has its own averages, sample count, accuracy and comparison arrow. Slower
+rolling average (latest 20 correct timed responses, or fewer when
+there is not yet enough data), separately for Receive, Send and Follow. Each character
+has its own 20-response window, session average, sample count, recent accuracy
+(last 20 attempts, including mistakes and skips) and comparison arrow. Slower
 characters are shown first.
 
 - Receive and Follow start timing once the audio prompt has finished; Send
@@ -178,7 +179,7 @@ characters are shown first.
   their timing in the session data, but contribute only to accuracy in the
   displayed summaries. Skips and previous untimed data never contribute a
   fabricated time.
-- Green ↑ shows faster responses versus previous responses at the same WPM
+- Green ↑ shows faster responses versus up to 20 previous correct timed responses at the same WPM
   and submit mode; red ↓ shows slower. No comparable prior data shows a dash;
   changes below 1% are treated as unchanged. Sample counts indicate reliability.
 - Pause lesson stops the response clock and audio. Resume preserves the answers
@@ -189,7 +190,41 @@ characters are shown first.
   modes remain unchanged. A reset hides earlier statistics without deleting the
   historical session data.
 - Existing databases upgrade automatically; old length settings of 10, 20 or
-  30 become 25, and previously saved responses remain untimed.
+  30 become 25. Existing measured response times are reused; earlier untimed responses remain untimed.
+
+## Adaptive practice
+
+Enable **Adaptive practice** in Training setup with any selected mode and character
+pool. At session start, roughly half the questions are drawn from shuffled decks,
+and half from a weighted distribution. Higher weights go to characters frequently
+missed in the last 20 attempts, characters with few attempts, and characters
+slower than the median comparable response at the same WPM and submit mode.
+Speed requires at least three comparable timed samples per character. For Send and
+Follow, the nominal CW element duration is subtracted before comparing speed, so
+longer patterns are not automatically treated as weak. This is an approximation,
+not a measurement of hand-key accuracy. Weights stay fixed for the session and
+are recalculated next time. Highlighted characters have elevated practice weights.
+This review improves your mode statistics, but does not unlock lessons or increase
+WPM; disable adaptive practice to return to normal graded lessons.
+
+## Morse Invaders
+
+Select a character pool and category filters in Training setup, then open **Morse
+Invaders**. The game uses up to five randomly selected pool characters as fixed
+columns and draws invader labels from the entire selected pool. Use the configured
+paddles to enter the column character, submit it, then enter and submit the lowest
+invader's character in that column to fire. For example, key A (.-), submit, key U
+(..-), submit. Manual and auto-submit settings both work; Backspace clears input.
+
+- Win by eliminating the target number of invaders (default 50; 10, 25 and 100
+  also available). Lose if an invader reaches the defense line.
+- Misses do not remove invaders; select a column again after a miss. New invaders
+  arrive over time, and an empty field is immediately replenished until the goal.
+- Relaxed, Standard and Fast affect descent and spawn speed. Slower WPM provides
+  proportionally more time. Pause freezes the board and retains pending input;
+  losing browser focus automatically pauses the game.
+- The game is independent of lesson progression and timing statistics. Results
+  are displayed for the current game only, not stored as profile high scores.
 
 ## Tests
 

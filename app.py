@@ -6,6 +6,7 @@ import os
 import random
 import sqlite3
 import string
+from statistics import median
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
@@ -36,11 +37,13 @@ CATEGORIES = {"alphabet": string.ascii_uppercase, "numbers": string.digits,
 MAX_LESSON = len(ORDER) - 1
 WINDOW = 14
 PASS = 0.90
+ROLLING = 20
 
 
 class Settings(BaseModel):
     wpm: int = Field(default=20, ge=5, le=45)
     auto_speed: bool = False
+    adaptive: bool = False
     tone: int = Field(default=650, ge=300, le=1200)
     volume: int = Field(default=50, ge=0, le=100)
     auto_submit: bool = False
@@ -159,28 +162,79 @@ def require_profile(con, pid):
 
 def empty_stats():
     return {"correct": 0, "attempts": 0, "sessions": 0, "timed": 0,
-            "response_total_ms": 0, "avg_ms": None, "characters": {}}
+            "response_total_ms": 0, "avg_ms": None, "characters": {},
+            "recent_ms": [], "recent_accuracy": []}
 
 
-def add_answer(stats, answer):
-    """Keep accuracy for all attempts; only correct, timed responses count toward speed."""
+def add_answer(stats, answer, rolling=False):
+    """Lifetime accuracy counts; rolling speed uses the last 20 correct timed responses."""
     entry = stats["characters"].setdefault(answer["character"], {
-        "attempts": 0, "correct": 0, "timed": 0, "response_total_ms": 0, "avg_ms": None})
+        "attempts": 0, "correct": 0, "timed": 0, "response_total_ms": 0, "avg_ms": None,
+        "recent_ms": [], "recent_accuracy": []})
     for target in (stats, entry):
         target["attempts"] += 1
         target["correct"] += int(answer["correct"])
+        target["recent_accuracy"].append(int(answer["correct"]))
+        target["recent_accuracy"] = target["recent_accuracy"][-ROLLING:]
         elapsed = answer.get("response_ms")
         if answer["correct"] and elapsed is not None:
-            target["timed"] += 1
-            target["response_total_ms"] += elapsed
+            target["recent_ms"].append(elapsed)
+            target["recent_ms"] = target["recent_ms"][-ROLLING:]
+            if rolling:
+                target["timed"] = len(target["recent_ms"])
+                target["response_total_ms"] = sum(target["recent_ms"])
+            else:
+                target["timed"] += 1
+                target["response_total_ms"] += elapsed
             target["avg_ms"] = target["response_total_ms"] / target["timed"]
 
 
-def summarize_answers(answers):
+def summarize_answers(answers, rolling=False):
     stats = empty_stats()
     for answer in answers:
-        add_answer(stats, answer)
+        add_answer(stats, answer, rolling)
     return stats
+
+
+def adaptive_weights(pool, mode, settings, history, comparison):
+    """Use recent error rate, comparable speed and exploration of unfamiliar characters."""
+    def adjusted(c):
+        stat = comparison["characters"].get(c, {})
+        if stat.get("timed", 0) < 3:
+            return None
+        ms = stat["avg_ms"]
+        if mode != "receive":
+            pattern = MORSE[c]
+            units = sum(1 if symbol == "." else 3 for symbol in pattern) + len(pattern) - 1
+            ms = max(0, ms - units * 1200 / settings.wpm)
+        return ms
+
+    speeds = {c: adjusted(c) for c in pool}
+    known = sorted(v for v in speeds.values() if v is not None)
+    reference = max(100, median(known)) if known else None
+    weights = {}
+    for c in pool:
+        recent = history["characters"].get(c, {}).get("recent_accuracy", [])
+        # A small prior makes one mistake less influential than repeated misses.
+        error_rate = (len(recent) - sum(recent)) / (len(recent) + 3)
+        unfamiliar = 1.5 * max(0, 5 - len(recent)) / 5
+        slow = min(2, max(0, speeds[c] / reference - 1)) if reference and speeds[c] is not None else 0
+        weights[c] = round(1 + 5 * error_rate + unfamiliar + slow, 3)
+    return weights
+
+
+def make_adaptive_questions(pool, count, weights):
+    # Half the prompts come from balanced shuffled decks, half from weighted
+    # sampling. Shuffle in short blocks for variety, allowing repetitions so
+    # a weak character can receive extra practice even in a two-character pool.
+    balanced = make_questions(pool, (count + 1) // 2, None)
+    targeted = random.choices(list(pool), weights=[weights[c] for c in pool], k=count//2)
+    result = []
+    for i in range(0, len(balanced), 5):
+        block = balanced[i:i+5] + targeted[i:i+5]
+        random.shuffle(block)
+        result.extend(block)
+    return result
 
 
 def visible_sessions(con, pid, mode=None):
@@ -203,12 +257,12 @@ def comparable(mode, first, second):
 
 def mode_baselines(con, pid, mode, settings):
     running, comparison = empty_stats(), empty_stats()
-    for row in visible_sessions(con, pid, mode):
+    for row in reversed(list(visible_sessions(con, pid, mode))):
         same = comparable(mode, settings, json.loads(row["settings"]))
         for answer in json.loads(row["answers"]):
-            add_answer(running, answer)
+            add_answer(running, answer, rolling=True)
             if same:
-                add_answer(comparison, answer)
+                add_answer(comparison, answer, rolling=True)
     return running, comparison
 
 
@@ -219,31 +273,41 @@ def profile_data(con, pid):
     stats = {mode: empty_stats() for mode in MODES}
     latest = {mode: None for mode in MODES}
     history = []
-    for row in visible_sessions(con, pid):
+    rows = list(visible_sessions(con, pid))
+    for row in rows:
         mode = row["mode"]
-        total = stats[mode]
         answers = json.loads(row["answers"])
         config = json.loads(row["settings"])
         if answers and latest[mode] is None:
             latest[mode] = {"stats": summarize_answers(answers), "comparison": empty_stats(),
                             "wpm": config["wpm"], "auto_submit": config.get("auto_submit", False),
-                            "lesson": row["lesson"], "complete": bool(row["finished"])}
-        elif latest[mode] is not None and comparable(mode, latest[mode], config):
-            for answer in answers:
-                add_answer(latest[mode]["comparison"], answer)
+                            "adaptive": config.get("adaptive", False),
+                            "lesson": row["lesson"], "complete": bool(row["finished"]),
+                            "_id": row["id"]}
+        if row["finished"] and len(history) < 20:
+            history.append({"mode": mode, "lesson": row["lesson"], "wpm": config["wpm"],
+                            "scope": config["scope"], "correct": sum(a["correct"] for a in answers),
+                            "total": len(answers), "date": row["finished"]})
+    for row in reversed(rows):
+        mode = row["mode"]
+        total = stats[mode]
+        answers = json.loads(row["answers"])
+        config = json.loads(row["settings"])
+        last = latest[mode]
         for answer in answers:
-            add_answer(total, answer)
+            add_answer(total, answer, rolling=True)
+            if last and row["id"] != last["_id"] and comparable(mode, last, config):
+                add_answer(last["comparison"], answer, rolling=True)
         if row["finished"]:
             total["sessions"] += 1
-            if len(history) < 20:
-                history.append({"mode": mode, "lesson": row["lesson"], "wpm": config["wpm"],
-                                "scope": config["scope"], "correct": sum(a["correct"] for a in answers),
-                                "total": len(answers), "date": row["finished"]})
+    for last in latest.values():
+        if last:
+            del last["_id"]
     return {"id": p["id"], "name": p["name"], "settings": Settings.model_validate_json(p["settings"]).model_dump(),
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.2.0")
+app = FastAPI(title="CW Trainer", version="0.3.0")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -319,16 +383,18 @@ def start_session(pid: int, body: SessionRequest):
     if not pool:
         raise HTTPException(422, "No characters match this lesson and category selection")
     new = ORDER[body.lesson] if body.settings.scope == "course" else None
-    questions = make_questions(pool, body.settings.rounds, new)
     sid = uuid4().hex
     with db() as con:
         require_profile(con, pid)
         running, comparison = mode_baselines(con, pid, body.mode, body.settings.model_dump())
+        weights = adaptive_weights(pool, body.mode, body.settings, running, comparison) if body.settings.adaptive else None
+        questions = (make_adaptive_questions(pool, body.settings.rounds, weights)
+                     if weights else make_questions(pool, body.settings.rounds, new))
         con.execute("INSERT INTO sessions(id,profile_id,mode,lesson,settings,questions) VALUES(?,?,?,?,?,?)",
                     (sid, pid, body.mode, body.lesson, body.settings.model_dump_json(), json.dumps(questions)))
         con.execute("UPDATE profiles SET settings=? WHERE id=?", (body.settings.model_dump_json(), pid))
     return {"id": sid, "question": questions[0], "total": len(questions), "pool": pool,
-            "baseline": running, "comparison": comparison}
+            "baseline": running, "comparison": comparison, "adaptive_weights": weights}
 
 
 @app.post("/api/profiles/{pid}/sessions/{sid}/answer")
@@ -359,14 +425,14 @@ def answer(pid: int, sid: str, body: AnswerRequest):
         if done and not row["finished"]:
             current = con.execute("SELECT * FROM progress WHERE profile_id=? AND mode=?",
                                   (pid, row["mode"])).fetchone()
-            eligible = (config.scope == "course" and config.alphabet and config.numbers and config.symbols
+            eligible = (not config.adaptive and config.scope == "course" and config.alphabet and config.numbers and config.symbols
                         and row["lesson"] == current["lesson"] and not current["mastered"])
             if passed and eligible:
                 advanced = True
                 con.execute("UPDATE progress SET lesson=?,mastered=? WHERE profile_id=? AND mode=?",
                             (min(MAX_LESSON, current["lesson"] + 1),
                              int(current["lesson"] == MAX_LESSON), pid, row["mode"]))
-            if passed and config.auto_speed:
+            if passed and config.auto_speed and not config.adaptive:
                 p = require_profile(con, pid)
                 current_settings = Settings.model_validate_json(p["settings"])
                 # Do not clobber a newer speed choice from another tab.

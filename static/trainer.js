@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const modeNames = {receive:"Receive", send:"Send", follow:"Follow"};
-const fieldNames = ["scope","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","auto-submit","gap-ms"];
+const fieldNames = ["scope","adaptive","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","auto-submit","gap-ms"];
 const configFields = [...fieldNames,"lesson","wpm-range","dit-key","dah-key","reset-keys","test-tone"];
 const text = (id,value) => { $(id).textContent=value; };
 const show = (id,visible) => { $(id).hidden=!visible; };
@@ -30,7 +30,7 @@ function setError(message=""){
 }
 function settingValues(){
   const num=id=>Number($(id).value);
-  return {scope:$("scope").value, alphabet:$("alphabet").checked,numbers:$("numbers").checked,symbols:$("symbols").checked,
+  return {scope:$("scope").value, adaptive:$("adaptive").checked, alphabet:$("alphabet").checked,numbers:$("numbers").checked,symbols:$("symbols").checked,
     wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),auto_submit:$("auto-submit").checked,gap_ms:num("gap-ms"),...keys};
 }
 function keyName(code){
@@ -83,15 +83,19 @@ function renderPool(){
   for(const c of pool){
     const el=document.createElement("span");el.className="character";el.textContent=c;
     if(s.scope==="course" && (lesson===1?course.order.slice(0,2).includes(c):course.order[lesson]===c))el.classList.add("new");
-    const stat=stats[c];if(stat && stat.attempts>=3 && stat.correct/stat.attempts<.8)el.classList.add("weak");
+    const stat=stats[c], recent=stat?.recent_accuracy||[];
+    if(recent.length>=3 && recent.reduce((a,b)=>a+b,0)/recent.length<.8)el.classList.add("weak");
+    if(session?.adaptive_weights?.[c]>1.5)el.classList.add("focus-character");
     el.title=stat?stat.correct+" / "+stat.attempts+" correct":"Not practiced yet";
+    if(session?.adaptive_weights)el.title+=" · adaptive weight "+session.adaptive_weights[c];
     $("characters").append(el);
   }
   if(!pool){const el=document.createElement("p");el.className="muted";el.textContent="No characters match your selection."; $("characters").append(el);}
   $("start").disabled=!pool||switching;
-  text("lesson-kicker",s.scope==="free"?"FREE PRACTICE":"LESSON "+pad(lesson));
-  const eligible=s.scope==="course"&&s.alphabet&&s.numbers&&s.symbols&&lesson===profile.progress[mode].lesson&&!profile.progress[mode].mastered;
-  text("course-rule",eligible?"90% to advance":"Practice only · no lesson advancement");
+  text("lesson-kicker",s.adaptive?"ADAPTIVE PRACTICE":s.scope==="free"?"FREE PRACTICE":"LESSON "+pad(lesson));
+  const eligible=!s.adaptive&&s.scope==="course"&&s.alphabet&&s.numbers&&s.symbols&&lesson===profile.progress[mode].lesson&&!profile.progress[mode].mastered;
+  if(phase==="idle")text("start",s.adaptive?"▶ Start adaptive session":"▶ Start session");
+  text("course-rule",eligible?"90% to advance":s.adaptive?"Adaptive review · no lesson advancement":"Practice only · no lesson advancement");
 }
 function renderMetrics(){
   for(const m of Object.keys(modeNames)){
@@ -109,9 +113,11 @@ function renderMetrics(){
 const formatTime=ms=>ms==null?"—":(ms/1000).toFixed(2)+" s";
 const emptyTiming=()=>({attempts:0,correct:0,timed:0,response_total_ms:0,avg_ms:null,characters:{}});
 function mergeTiming(a={},b={}){
-  const timed=(a.timed||0)+(b.timed||0), total=(a.response_total_ms||0)+(b.response_total_ms||0);
+  const recent_ms=[...(a.recent_ms||[]),...(b.recent_ms||[])].slice(-20);
+  const recent_accuracy=[...(a.recent_accuracy||[]),...(b.recent_accuracy||[])].slice(-20);
+  const timed=recent_ms.length,total=recent_ms.reduce((x,y)=>x+y,0);
   return {attempts:(a.attempts||0)+(b.attempts||0),correct:(a.correct||0)+(b.correct||0),timed,
-          response_total_ms:total,avg_ms:timed?total/timed:null};
+          response_total_ms:total,avg_ms:timed?total/timed:null,recent_ms,recent_accuracy};
 }
 function trendFor(current,previous){
   if(!current?.timed||!previous?.timed||!previous.avg_ms)return ["—","trend-flat","No comparable earlier timed answers"];
@@ -147,7 +153,8 @@ function renderTiming(){
     };
     cell(c);cell(formatTime(recent?.avg_ms),recent?.timed?recent.timed+" timed":null);
     cell(formatTime(total?.avg_ms),total?.timed?total.timed+" timed":null);
-    cell(total?.attempts?pct(total.correct,total.attempts):"—",total?.attempts?total.correct+"/"+total.attempts:null);
+    const acc=total?.recent_accuracy||[], correctRecent=acc.reduce((a,b)=>a+b,0);
+    cell(pct(correctRecent,acc.length),acc.length?correctRecent+"/"+acc.length:null);
     const [label,cls,title]=trendFor(recent,prior);cell(label,null,cls,title);root.append(row);
   }
   if(!chars.length){const row=document.createElement("tr"),td=document.createElement("td");td.colSpan=5;td.className="no-timing";td.textContent="Choose practice characters to begin.";row.append(td);root.append(row);}
@@ -165,7 +172,7 @@ function renderProfileStats(){
     reset.addEventListener("click",()=>resetModeStats(m));header.append(h,reset);card.append(header);
     const grid=document.createElement("div");grid.className="stats-grid";
     for(const [label,value,detail] of [["Accuracy",pct(s.correct,s.attempts),s.correct+"/"+s.attempts+" correct"],
-      ["Avg response",formatTime(s.avg_ms),s.timed+" timed correct"],["Sessions",s.sessions,s.attempts+" attempts"]]){
+      ["Last 20 avg",formatTime(s.avg_ms),s.timed+" timed correct"],["Sessions",s.sessions,s.attempts+" attempts"]]){
       const div=document.createElement("div"), small=document.createElement("small"), strong=document.createElement("strong"), sub=document.createElement("small");
       small.textContent=label;strong.textContent=value;sub.textContent=detail;div.append(small,strong,sub);grid.append(div);
     }
@@ -194,9 +201,9 @@ function modeHelp(){
 }
 function setControls(active){
   for(const id of configFields)$(id).disabled=active;
-  $("gap-ms").disabled=active||!$("auto-submit").checked;
+  $("gap-ms").disabled=active||!$("auto-submit").checked; $("auto-speed").disabled=active||$("adaptive").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
-  $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
+  $("open-game").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
 }
 function setStage(stage){
   phase=stage;
@@ -216,7 +223,7 @@ function renderIdle(){
   text("practice-title",modeNames[mode]+" practice");text("prompt-symbol","CW");show("prompt-symbol",true);show("signal",true);show("prompt-character",false);show("feedback",false);
   text("prompt-heading",mode==="send"?"Key the character":"Listen to the character");
   text("prompt-caption",mode==="follow"?"Hear a character and repeat its dit/dah pattern.":"Start a session to practice randomized characters from the selected pool.");
-  text("start","▶ Start session");text("mode-help",modeHelp());renderPool();renderMetrics();renderTiming();
+  text("start",settingValues().adaptive?"▶ Start adaptive session":"▶ Start session");text("mode-help",modeHelp());renderPool();renderMetrics();renderTiming();
 }
 function selectMode(next){
   if(!profile||session&&!["idle","complete"].includes(phase))return;
@@ -322,7 +329,7 @@ async function start(){
     await saveQueue;
     const response=await post("/api/profiles/"+profile.id+"/sessions",{mode,lesson:Number($("lesson").value),settings:config});
     if(token!==serial)return;
-    session={...response,config,answered:0,correct:0,session_stats:emptyTiming()};setError();renderMetrics();renderTiming();await prompt(response.question);
+    session={...response,config,answered:0,correct:0,session_stats:emptyTiming()};setError();renderMetrics();renderTiming();renderPool();await prompt(response.question);
   }catch(e){if(token!==serial)return;setError(e.message);renderIdle();}
 }
 async function prompt(character,keepElapsed=false){
@@ -383,7 +390,7 @@ async function submit(value,measuredMs=null){
       profile=result.profile;applySettings(profile.settings);populateLessons();
       setStage("complete");renderMetrics();renderTiming();renderPool();
       text("prompt-heading",result.passed?"Session passed!":"Session complete");
-      text("prompt-caption",result.advanced?(profile.progress[mode].mastered?"Course mastered in this mode.":"Lesson unlocked: "+profile.progress[mode].lesson):result.passed?"Passing score achieved.":"Aim for 90% in a full course session.");
+      text("prompt-caption",result.advanced?(profile.progress[mode].mastered?"Course mastered in this mode.":"Lesson unlocked: "+profile.progress[mode].lesson):session.config.adaptive?"Adaptive review complete. Course level and speed are unchanged.":result.passed?"Passing score achieved.":"Aim for 90% in a full course session.");
       text("feedback",result.correct+" / "+result.total+" correct ("+pct(result.correct,result.total)+")");
       text("start","▶ New session");text("stage","COMPLETE");
     }else{
@@ -400,7 +407,7 @@ function endSession(){
 }
 function settingChanged(){
   if(!profile||!["idle","complete"].includes(phase))return;
-  const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");$("gap-ms").disabled=!s.auto_submit;
+  const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");$("gap-ms").disabled=!s.auto_submit; $("auto-speed").disabled=s.adaptive;
   if(phase==="complete")renderIdle();else{renderPool();renderMetrics();renderTiming();}
   saveSettings();
 }

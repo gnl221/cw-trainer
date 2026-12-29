@@ -7,7 +7,7 @@ from pathlib import Path
 _tmp = tempfile.TemporaryDirectory()
 os.environ["CW_DB"] = str(Path(_tmp.name) / "test.sqlite3")
 from fastapi.testclient import TestClient
-from app import app, ORDER, MORSE, Settings, filtered_pool, MAX_LESSON, make_questions, db
+from app import app, ORDER, MORSE, Settings, filtered_pool, MAX_LESSON, make_questions, db, summarize_answers, adaptive_weights, make_adaptive_questions
 
 class TrainerTests(unittest.TestCase):
     def setUp(self):
@@ -179,6 +179,75 @@ class TrainerTests(unittest.TestCase):
         self.answer(new["id"],0,new["question"],700)
         p=self.client.get(f"/api/profiles/{self.pid}").json()
         self.assertEqual(p["stats"]["receive"]["avg_ms"],700)
+
+    def test_rolling_twenty_per_character_and_mode(self):
+        # One-character pool from the first lesson: create a controlled history.
+        s = self.start("receive", lesson=2, rounds=50)
+        with db() as con:
+            con.execute("UPDATE sessions SET questions=? WHERE id=?", (json.dumps(["M"]*50),s["id"]))
+        for i in range(30):
+            r = self.answer(s["id"], i, "M", (i+1)*100)
+        self.assertEqual(r["session_stats"]["timed"],30)
+        self.assertEqual(r["session_stats"]["avg_ms"],1550)
+        self.answer(s["id"],30,"?",50)
+        self.answer(s["id"],31,"M")
+        p = self.client.get(f"/api/profiles/{self.pid}").json()
+        stats=p["stats"]["receive"]
+        self.assertEqual(stats["timed"],20)
+        self.assertEqual(stats["avg_ms"],2050)
+        self.assertEqual(stats["characters"]["M"]["recent_ms"],list(range(1100,3100,100)))
+        self.assertEqual(stats["characters"]["M"]["recent_accuracy"].count(0),1)
+        self.assertEqual(stats["attempts"],32)
+        s2=self.start("receive")
+        self.assertEqual(s2["baseline"]["avg_ms"],2050)
+        self.assertEqual(s2["comparison"]["avg_ms"],2050)
+        self.answer(s2["id"],0,s2["question"],3500)
+        p2=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertEqual(p2["stats"]["receive"]["recent_ms"][-1],3500)
+        self.assertEqual(p2["stats"]["receive"]["timed"],20)
+        self.assertEqual(p2["stats"]["receive"]["avg_ms"],2170)
+        self.assertEqual(p2["latest"]["receive"]["comparison"]["avg_ms"],2050)
+
+    def test_adaptive_weights_and_balance(self):
+        import random
+        def sample(c, ms, correct=True):
+            return {"character":c,"correct":correct,"response_ms":ms}
+        answers=[sample("A",600)]*20+[sample("B",2000)]*20+[sample("C",800,False)]*20
+        stats=summarize_answers(answers,rolling=True)
+        weights=adaptive_weights("ABCD","receive",Settings(),stats,stats)
+        self.assertGreater(weights["B"],weights["A"])
+        self.assertGreater(weights["C"],weights["A"])
+        self.assertGreater(weights["D"],weights["A"])
+        random.seed(123)
+        counts={c:0 for c in "ABCD"}
+        for _ in range(100):
+            q=make_adaptive_questions("ABCD",50,weights)
+            self.assertEqual(len(q),50)
+            self.assertEqual(set(q),set("ABCD"))
+            self.assertTrue(all(q.count(c)>=6 for c in "ABCD"))
+            for c in q: counts[c]+=1
+        self.assertGreater(counts["C"],counts["A"])
+        self.assertEqual(make_adaptive_questions("A",25,{"A":1}),["A"]*25)
+
+    def test_adaptive_morse_length_and_comparison(self):
+        def sample(c):
+            units=sum(1 if x=="." else 3 for x in MORSE[c])+len(MORSE[c])-1
+            return {"character":c,"correct":True,"response_ms":units*60+400}
+        stats=summarize_answers([sample("E")]*20+[sample("0")]*20,rolling=True)
+        weights=adaptive_weights("E0","send",Settings(),stats,stats)
+        self.assertEqual(weights["E"],weights["0"])
+
+    def test_adaptive_session_stored_and_does_not_advance(self):
+        s=self.start("receive",adaptive=True,auto_speed=True)
+        self.assertEqual(set(s["adaptive_weights"]),set("MK"))
+        r=self.complete("receive",s)
+        self.assertTrue(r["passed"])
+        self.assertFalse(r["advanced"])
+        self.assertEqual(r["profile"]["progress"]["receive"]["lesson"],1)
+        self.assertEqual(r["profile"]["settings"]["wpm"],20)
+        self.assertTrue(r["profile"]["settings"]["adaptive"])
+        self.assertIsNone(self.start("receive",adaptive=False)["adaptive_weights"])
+        self.assertEqual(self.start("send",adaptive=True)["adaptive_weights"],{"M":2.5,"K":2.5})
 
     def test_profile_isolation(self):
         s=self.start()

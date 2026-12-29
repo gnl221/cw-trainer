@@ -4,10 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.2.0">
-<script src="/static/keyer.js?v=0.2.0" defer></script>
-<script src="/static/timing.js?v=0.2.0" defer></script>
-<script src="/static/trainer.js?v=0.2.0" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.3.0">
+<script src="/static/keyer.js?v=0.3.0" defer></script>
+<script src="/static/timing.js?v=0.3.0" defer></script>
+<script src="/static/trainer.js?v=0.3.0" defer></script>
+<script src="/static/invaders.js?v=0.3.0" defer></script>
+<script src="/static/game-ui.js?v=0.3.0" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -23,7 +25,7 @@
     <div class="muted">No password required · Designed for your local network</div>
   </section>
   <div id="dashboard" hidden>
-    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="pill" id="connection"><span></span> Connected</div></div>
+    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="heading-actions"><button id="open-game" class="secondary">▴ Morse Invaders</button><div class="pill" id="connection"><span></span> Connected</div></div></div>
     <div class="mode-tabs" role="group" aria-label="Training mode">
       <button data-mode="receive" class="mode active" aria-pressed="true"><span class="mode-symbol">◖ ))</span><span><b>Receive</b><small>Hear → type</small></span><span class="mode-num" id="receive-level">01</span></button>
       <button data-mode="send" class="mode" aria-pressed="false"><span class="mode-symbol">·—</span><span><b>Send</b><small>See → key</small></span><span class="mode-num" id="send-level">01</span></button>
@@ -37,6 +39,7 @@
         <div id="lesson-setting"><label for="lesson">Course lesson</label><select id="lesson"></select></div>
         <div class="field-label">Include</div>
         <div class="checks"><label><input type="checkbox" id="alphabet" checked> Alphabet</label><label><input type="checkbox" id="numbers" checked> Numbers</label><label><input type="checkbox" id="symbols" checked> Symbols</label></div>
+        <label class="check-row"><input type="checkbox" id="adaptive"><span>Adaptive practice<small>Extra turns for slow or frequently missed characters</small></span></label>
         <div class="line"></div>
         <div class="inline-label"><label for="wpm">Character speed</label><div><input id="wpm" type="number" min="5" max="45" value="20" class="compact"><span> WPM</span></div></div>
         <input type="range" id="wpm-range" min="5" max="45" value="20" aria-label="Character speed slider">
@@ -80,22 +83,39 @@
         <section class="panel character-panel"><div class="panel-header"><div><h3>Practice characters</h3><p class="muted" id="pool-description">Current lesson</p></div><span class="badge neutral" id="pool-count">2 characters</span></div><div class="characters" id="characters"></div></section>
         <section class="panel timing-panel">
           <div class="panel-header"><div><h3>Character response times</h3><p class="muted" id="timing-description">Correct answers only · selected mode</p></div><span class="badge neutral" id="timing-mode">Receive</span></div>
-          <div class="timing-summary"><div><small id="session-average-label">Session average</small><strong id="session-average">—</strong></div><div><small>Running average</small><strong id="running-average">—</strong></div></div>
-          <div class="timing-scroll"><table class="timing-table"><thead><tr><th>Character</th><th>Session avg</th><th>Running avg</th><th>Accuracy</th><th>Trend</th></tr></thead><tbody id="timing-rows"></tbody></table></div>
-          <p class="hint">Trends compare the session with earlier correct responses at the same WPM and submission setting. More than one sample improves reliability.</p>
+          <div class="timing-summary"><div><small id="session-average-label">Session average</small><strong id="session-average">—</strong></div><div><small>Last 20 correct responses</small><strong id="running-average">—</strong></div></div>
+          <div class="timing-scroll"><table class="timing-table"><thead><tr><th>Character</th><th>Session avg</th><th>Last 20 avg</th><th>Recent accuracy</th><th>Trend</th></tr></thead><tbody id="timing-rows"></tbody></table></div>
+          <p class="hint">Rolling averages use the last 20 correct timed responses per character and mode. Accuracy uses the last 20 attempts. Trends compare the session with up to 20 prior comparable responses.</p>
         </section>
       </section>
     </div>
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.2.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.3.0 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
   <p id="profile-total-stats" class="muted"></p>
   <div id="profile-mode-stats" class="profile-mode-stats"></div>
   <p class="hint">Resetting a mode clears its displayed accuracy, timing and session statistics. Your course progress, settings and other modes are preserved.</p>
+</dialog>
+<dialog id="game-dialog" class="game-dialog">
+  <div class="panel-header game-header"><div><h2>Morse Invaders</h2><p class="muted">Key a column, then key its lowest invader to fire.</p></div><button id="close-game" class="secondary">Back to training</button></div>
+  <div class="game-toolbar">
+    <label>Target <select id="game-goal"><option>10</option><option>25</option><option selected>50</option><option>100</option></select></label>
+    <label>Difficulty <select id="game-difficulty"><option value="relaxed">Relaxed</option><option value="normal" selected>Standard</option><option value="fast">Fast</option></select></label>
+    <button id="game-start" class="primary">Start game</button><button id="game-pause" class="secondary" disabled>Pause</button>
+  </div>
+  <p id="game-pool" class="game-pool muted"></p>
+  <div class="game-hud"><div><small>Eliminated</small><strong id="game-score">0 / 50</strong></div><div><small>Command</small><strong id="game-command">Select column</strong></div><div><small>Selected column</small><strong id="game-selected">—</strong></div><div><small>Misses</small><strong id="game-misses">0</strong></div></div>
+  <div id="game-field" class="game-field" role="group" aria-label="Invader columns"></div>
+  <div id="game-status" class="game-status" role="status">Ready to launch.</div>
+  <div class="game-input"><div class="morse-buffer" id="game-buffer">—</div><div class="paddles">
+    <button id="game-dit" class="paddle"><strong>·</strong><span id="game-dit-label">Left Ctrl</span></button>
+    <button id="game-dah" class="paddle"><strong>−</strong><span id="game-dah-label">Right Ctrl</span></button>
+  </div><div class="small-controls"><button id="game-clear" class="text-btn">Clear</button><button id="game-submit" class="text-btn">Submit (Space / Enter)</button></div></div>
+  <p id="game-help" class="hint">Use your mapped paddles. Invaders are independent of your lesson statistics.</p>
 </dialog>
 </body>
 </html>
