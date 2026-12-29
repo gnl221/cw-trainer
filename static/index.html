@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css">
-<script src="/static/keyer.js" defer></script>
-<script src="/static/trainer.js" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.1.1">
+<script src="/static/keyer.js?v=0.1.1" defer></script>
+<script src="/static/trainer.js?v=0.1.1" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -47,6 +47,7 @@
         <div class="panel-header"><h3>Paddle mapping</h3><button id="reset-keys" class="text-btn">Reset</button></div>
         <div class="mapping"><span>Dit ·</span><button id="dit-key" class="keybind">Left Ctrl</button></div>
         <div class="mapping"><span>Dah −</span><button id="dah-key" class="keybind">Right Ctrl</button></div>
+        <label class="check-row"><input type="checkbox" id="auto-submit"><span>Auto-submit paddle answer<small>Off: press Space or Enter to submit</small></span></label>
         <div class="inline-label"><label for="gap-ms">Submit pause</label><div><input id="gap-ms" type="number" min="250" max="2500" step="50" value="700" class="compact"><span> ms</span></div></div>
         <p class="hint" id="key-hint">Select either binding to capture a new keyboard key.</p>
         <button id="test-tone" class="secondary wide">Test sidetone</button>
@@ -68,7 +69,7 @@
             <p id="prompt-caption">Start a session to hear randomized characters from the selected lesson.</p>
             <div id="answer-ui" hidden>
               <input id="receive-answer" maxlength="1" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="?" aria-label="Type the character you heard">
-              <div id="paddle-answer" hidden><div class="morse-buffer" id="morse-buffer" aria-live="polite">· −</div><div class="paddles"><button id="dit-paddle" class="paddle"><strong>·</strong><span id="dit-label">Left Ctrl</span></button><button id="dah-paddle" class="paddle"><strong>−</strong><span id="dah-label">Right Ctrl</span></button></div><div class="small-controls"><button id="clear-input" class="text-btn">Clear</button><button id="submit-input" class="text-btn">Submit ↵</button></div></div>
+              <div id="paddle-answer" hidden><div class="morse-buffer" id="morse-buffer" aria-live="polite">—</div><div class="paddles"><button id="dit-paddle" class="paddle"><strong>·</strong><span id="dit-label">Left Ctrl</span></button><button id="dah-paddle" class="paddle"><strong>−</strong><span id="dah-label">Right Ctrl</span></button></div><div class="small-controls"><button id="clear-input" class="text-btn">Clear</button><button id="submit-input" class="text-btn">Submit (Space / Enter)</button></div></div>
             </div>
             <div id="feedback" class="feedback" role="status" hidden></div>
           </div>
@@ -82,7 +83,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.1.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.1.1 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 </body>
 </html>

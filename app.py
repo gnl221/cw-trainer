@@ -43,6 +43,7 @@ class Settings(BaseModel):
     auto_speed: bool = False
     tone: int = Field(default=650, ge=300, le=1200)
     volume: int = Field(default=50, ge=0, le=100)
+    auto_submit: bool = False
     gap_ms: int = Field(default=700, ge=250, le=2500)
     dit_key: str = Field(default="ControlLeft", min_length=1, max_length=40)
     dah_key: str = Field(default="ControlRight", min_length=1, max_length=40)
@@ -169,11 +170,11 @@ def profile_data(con, pid):
                                 "scope": json.loads(row["settings"])["scope"],
                                 "correct": sum(a["correct"] for a in answers),
                                 "total": len(answers), "date": row["finished"]})
-    return {"id": p["id"], "name": p["name"], "settings": json.loads(p["settings"]),
+    return {"id": p["id"], "name": p["name"], "settings": Settings.model_validate_json(p["settings"]).model_dump(),
             "progress": progress, "stats": stats, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.1.0")
+app = FastAPI(title="CW Trainer", version="0.1.1")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 

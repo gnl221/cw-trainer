@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.1.0 alpha** — initial LAN-only implementation.
+**v0.1.1 alpha** — browser paddle timing fix, Space submission, and optional auto-submit.
 
 ## Features
 
@@ -18,17 +18,18 @@ The default paddle assignments match the KF8EJM USB Key (QMK HID keyboard) and
 POTACAT-compatible bindings: **Left Ctrl = dit** and **Right Ctrl = dah**.
 The browser distinguishes these via the physical keyboard event `code`, not the
 generic `Control` key name. Both mappings are configurable independently. Click
-a mapping and press a new key, or Reset to restore defaults. Enter and Tab are
+a mapping and press a new key, or Reset to restore defaults. Space, Enter, Backspace, Escape and Tab are
 reserved, and some OS/browser shortcuts cannot be captured reliably; ordinary
 keys such as brackets are good alternatives.
 
 - Local audio synthesis, adjustable character speed (5–45 WPM, default 20),
   tone (300–1200 Hz, default 650), and volume.
 - Paddle taps create a full element; held paddles repeat at the character speed.
-  Squeezing both alternates, with short opposite taps remembered. This is a
+  Squeezing both alternates; rapid discrete taps are queued in order. This is a
   simple iambic-style keyer, not a certified implementation of Iambic A or B.
-- After a configurable pause, key input submits automatically. Enter submits
-  immediately; Backspace clears the buffer. On-screen paddle buttons also work.
+- Press Space or Enter to submit a complete paddle character (default). Queued taps
+  finish before grading. Optional auto-submit after a configurable pause can be
+  enabled per profile. Backspace clears the buffer. On-screen paddle buttons also work.
 - Character sequence, independent lesson progression for all three modes,
   per-character accuracy, session history and selectable session length.
 - Optional automatic speed increase (+1 WPM after a completed session with at
@@ -146,15 +147,16 @@ environment variable to choose a different path. The health endpoint is
 3. Set a lesson or choose cumulative/free practice; select desired categories.
 4. Adjust WPM, tone, volume and keys, then click **Start session**.
 5. For receive, type the character after hearing it. For send, key the displayed
-   character. For follow, listen, then key its exact pattern.
+   character. For follow, listen, then key its exact pattern. Press Space or Enter
+   to submit once you have entered the complete character.
 6. Review accuracy; the next prompt appears automatically, or click Next.
    Replay and Skip are available. Skips count as incorrect. Replay doesn't
    penalize a response. Audio starts only after a user gesture.
 
 The browser must have focus to receive keyboard events. Audio and keying are
 performed locally, so the server connection is not used for individual elements.
-The submit pause is independent of WPM so beginners can key at full element speed
-with more thinking time. The alpha scores the sequence of elements, not the
+Manual submission is the default, so you can take as long as needed between
+elements. The optional timed-submit pause is independent of WPM. The alpha scores the sequence of elements, not the
 accuracy of your hand-keyed timing. Browser timers and USB device polling can
 affect exact paddle timing; test with your hardware.
 
@@ -167,7 +169,8 @@ node --test tests/keyer.test.js
 node --check static/trainer.js
 ```
 
-For additional browser integration testing, run an isolated instance on port 8765
+GitHub Actions runs the Chromium regression test before publishing. For local
+browser integration testing, run an isolated instance on port 8765
 and install Playwright plus a supported Chromium browser, then:
 
 ```bash

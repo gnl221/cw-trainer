@@ -29,5 +29,41 @@ test("squeezing paddles alternates and short opposite taps are remembered",()=>{
 });
 test("reset clears pressed paddles and memory",()=>{
   const r=rig();r.k.press("-");r.k.press(".");r.k.reset();assert.equal(r.k.busy,false);
-  assert.equal(r.k.held.size,0);assert.equal(r.k.memory.size,0);
+  assert.equal(r.k.held.size,0);assert.equal(r.k.memory.length,0);
+});
+
+
+test("browser-native timers retain the Window receiver",()=>{
+  const vm=require("node:vm");
+  const fs=require("node:fs");
+  const source=fs.readFileSync(require.resolve("../static/keyer.js"),"utf8");
+  let callback=null, symbols=[];
+  const window={
+    setTimeout(fn){assert.equal(this,window);callback=fn;return 1;},
+    clearTimeout(){assert.equal(this,window);callback=null;}
+  };
+  vm.runInNewContext(source,{window,setTimeout:window.setTimeout,clearTimeout:window.clearTimeout});
+  const keyer=new window.PaddleKeyer({unitMs:()=>60,onElement:s=>symbols.push(s),onIdle:()=>{}});
+  keyer.press(".");keyer.release(".");keyer.press("-");keyer.release("-");
+  callback();assert.deepEqual(symbols,[".","-"]);
+  keyer.reset();assert.equal(callback,null);
+});
+test("rapid discrete taps are queued in original order, including repeated dits",()=>{
+  const r=rig();
+  for(const symbol of "-..-"){r.k.press(symbol);r.k.release(symbol);}
+  r.next();r.next();r.next();r.next();
+  assert.equal(r.emitted.map(x=>x[0]).join(""),"-..-");
+  assert.equal(r.idle(),1);
+});
+test("manual submission releases held paddles without dropping the queued taps",()=>{
+  const r=rig();r.k.press("-");r.k.press(".");r.k.release(".");
+  r.k.press(".");r.k.releaseAll();r.next();r.next();r.next();
+  assert.equal(r.emitted.map(x=>x[0]).join(""),"-..");
+  assert.equal(r.idle(),1);
+});
+test("reset from an element callback cancels its scheduled tick",()=>{
+  let scheduled=null;let k;
+  k=new PaddleKeyer({unitMs:()=>60,onElement:()=>k.reset(),onIdle:()=>{},
+    setTimer:fn=>{scheduled=fn;return 1;},clearTimer:()=>scheduled=null});
+  k.press(".");assert.equal(scheduled,null);assert.equal(k.busy,false);
 });

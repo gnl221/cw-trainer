@@ -1,4 +1,5 @@
 import os
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -105,6 +106,19 @@ class TrainerTests(unittest.TestCase):
         r=self.complete("receive",self.start(lesson=MAX_LESSON))
         self.assertTrue(r["profile"]["progress"]["receive"]["mastered"])
         self.assertEqual(r["profile"]["progress"]["receive"]["lesson"],MAX_LESSON)
+
+    def test_legacy_profile_defaults_to_manual_submit(self):
+        legacy=Settings().model_dump()
+        del legacy["auto_submit"]
+        with db() as con:
+            con.execute("UPDATE profiles SET settings=? WHERE id=?", (json.dumps(legacy),self.pid))
+        existing=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertFalse(existing["settings"]["auto_submit"])
+        existing["settings"]["auto_submit"]=True
+        r=self.client.put(f"/api/profiles/{self.pid}/settings",json=existing["settings"])
+        self.assertEqual(r.status_code,200,r.text)
+        updated=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertTrue(updated["settings"]["auto_submit"])
 
     def test_profile_isolation(self):
         s=self.start()

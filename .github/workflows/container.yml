@@ -22,6 +22,21 @@ jobs:
         with:
           node-version: '22'
       - run: node --test tests/keyer.test.js
+      - name: Install browser test dependencies
+        run: |
+          pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Browser regression tests
+        run: |
+          CW_DB=/tmp/cw-ci.sqlite3 uvicorn app:app --host 127.0.0.1 --port 8765 &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8765/api/health; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8765/api/health
+          python tests/smoke_browser.py
   publish:
     if: github.event_name != 'pull_request'
     needs: test

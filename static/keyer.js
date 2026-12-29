@@ -1,10 +1,13 @@
 /* A browser paddle keyer. The keyer chooses elements; audio is a separate concern. */
 (function(root) {
   class PaddleKeyer {
-    constructor({unitMs, onElement, onIdle, setTimer = setTimeout, clearTimer = clearTimeout}) {
+    // Browser timer functions need the Window receiver, not this PaddleKeyer.
+    constructor({unitMs, onElement, onIdle,
+      setTimer = (callback, ms) => root.setTimeout(callback, ms),
+      clearTimer = id => root.clearTimeout(id)}) {
       Object.assign(this, {unitMs, onElement, onIdle, setTimer, clearTimer});
       this.held = new Set();
-      this.memory = new Set();
+      this.memory = [];
       this.last = "-";
       this.timer = null;
       this.busy = false;
@@ -12,34 +15,41 @@
     press(symbol) {
       if (this.held.has(symbol)) return;
       this.held.add(symbol);
-      this.memory.add(symbol);
+      // Every discrete tap is distinct, including repeated taps of one paddle.
+      this.memory.push(symbol);
       if (!this.busy) this.tick();
     }
     release(symbol) {
       this.held.delete(symbol);
     }
+    releaseAll() {
+      // Stop held-paddle repetition; retain already queued individual taps.
+      this.held.clear();
+    }
     tick() {
-      const available = new Set([...this.held, ...this.memory]);
-      if (!available.size) {
+      let symbol;
+      if (this.memory.length) symbol = this.memory.shift();
+      else if (this.held.size === 2) symbol = this.last === "." ? "-" : ".";
+      else if (this.held.size === 1) symbol = [...this.held][0];
+      else {
         this.busy = false;
         this.timer = null;
         this.onIdle();
         return;
       }
-      const symbol = available.size === 2 ? (this.last === "." ? "-" : ".") : [...available][0];
-      this.memory.delete(symbol);
       this.last = symbol;
       this.busy = true;
       const unit = this.unitMs();
       const duration = unit * (symbol === "." ? 1 : 3);
-      this.onElement(symbol, duration);
+      // Schedule before callbacks so callback resets cannot leave an orphan timer.
       this.timer = this.setTimer(() => this.tick(), duration + unit);
+      this.onElement(symbol, duration);
     }
     reset() {
       if (this.timer !== null) this.clearTimer(this.timer);
       this.timer = null;
       this.held.clear();
-      this.memory.clear();
+      this.memory.length = 0;
       this.busy = false;
       this.last = "-";
     }

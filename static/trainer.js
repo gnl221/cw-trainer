@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const modeNames = {receive:"Receive", send:"Send", follow:"Follow"};
-const fieldNames = ["scope","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","gap-ms"];
+const fieldNames = ["scope","alphabet","numbers","symbols","wpm","auto-speed","tone","volume","rounds","auto-submit","gap-ms"];
 const configFields = [...fieldNames,"lesson","wpm-range","dit-key","dah-key","reset-keys","test-tone"];
 const text = (id,value) => { $(id).textContent=value; };
 const show = (id,visible) => { $(id).hidden=!visible; };
@@ -9,7 +9,8 @@ const pad = n => String(n).padStart(2,"0");
 const pct = (a,b) => b ? Math.round(a/b*100)+"%" : "—";
 let course, profile, mode="receive", mapping=null, session=null, phase="idle";
 let keys={dit_key:"ControlLeft",dah_key:"ControlRight"};
-let buffer="", submitTimer=null, nextTimer=null, pending=null;
+let buffer="", submitTimer=null, nextTimer=null, pending=null, submitRequested=false;
+const reservedKeys=new Set(["Space","Enter","NumpadEnter","Backspace","Tab","Escape","Unidentified"]);
 let serial=0, saveQueue=Promise.resolve(), switching=false;
 let ctx=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
 
@@ -28,7 +29,7 @@ function setError(message=""){
 function settingValues(){
   const num=id=>Number($(id).value);
   return {scope:$("scope").value, alphabet:$("alphabet").checked,numbers:$("numbers").checked,symbols:$("symbols").checked,
-    wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),gap_ms:num("gap-ms"),...keys};
+    wpm:num("wpm"),auto_speed:$("auto-speed").checked,tone:num("tone"),volume:num("volume"),rounds:num("rounds"),auto_submit:$("auto-submit").checked,gap_ms:num("gap-ms"),...keys};
 }
 function keyName(code){
   return {ControlLeft:"Left Ctrl",ControlRight:"Right Ctrl",ShiftLeft:"Left Shift",ShiftRight:"Right Shift",
@@ -47,7 +48,14 @@ function applySettings(s){
     if(value===undefined)continue;
     if(el.type==="checkbox")el.checked=value;else el.value=value;
   }
-  keys={dit_key:s.dit_key,dah_key:s.dah_key};$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");updateKeyLabels();
+  keys={dit_key:s.dit_key,dah_key:s.dah_key};
+  // A previous version allowed Space/Backspace as paddle bindings. Keep submit
+  // and clear controls available, and reset incompatible legacy bindings.
+  if(reservedKeys.has(keys.dit_key)||reservedKeys.has(keys.dah_key)){
+    keys={dit_key:"ControlLeft",dah_key:"ControlRight"};
+  }
+  $("gap-ms").disabled=!$("auto-submit").checked;
+  $("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");updateKeyLabels();
 }
 function saveSettings(){
   if(!profile||switching)return;
@@ -114,10 +122,11 @@ function populateLessons(){
   $("lesson").value=profile.progress[mode].lesson;
 }
 function modeHelp(){
-  return {receive:"Type a single character after the tone.",send:"Key the displayed character; pause or press Enter to submit.",follow:"Listen first, then reproduce the pattern on the paddles."}[mode];
+  return {receive:"Type a single character after the tone.",send:"Key the displayed character; press Space or Enter to submit.",follow:"Listen first, key the pattern, and press Space or Enter."}[mode];
 }
 function setControls(active){
   for(const id of configFields)$(id).disabled=active;
+  $("gap-ms").disabled=active||!$("auto-submit").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
   $("profile-select").disabled=active;$("new-profile").disabled=active;
 }
@@ -183,26 +192,56 @@ async function playPattern(pattern,s){
   for(const symbol of pattern){const length=d*(symbol==="."?1:3);toneAt(t,length,s);t+=length+d;}
   return new Promise(resolve=>{playbackResolve=resolve;playbackTimer=setTimeout(()=>{playbackResolve=null;resolve(true);},Math.max(0,(t-d-ctx.currentTime)*1000)+40);});
 }
-function cancelInput(){
-  clearTimeout(submitTimer);submitTimer=null;keyer.reset();buffer="";text("morse-buffer","· −");$("receive-answer").value="";
+function cancelSubmitTimer(){
+  clearTimeout(submitTimer);submitTimer=null;
+}
+function resetPaddles(){
+  cancelSubmitTimer();submitRequested=false;keyer.reset();
   for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
 }
+function cancelInput(){
+  resetPaddles();buffer="";text("morse-buffer","—");$("receive-answer").value="";
+}
 function cancelAll(){serial++;clearTimeout(nextTimer);stopAudio();cancelInput();}
+function scheduleAutoSubmit(){
+  cancelSubmitTimer();
+  if(buffer && phase==="answer" && session.config.auto_submit && document.hasFocus()){
+    submitTimer=setTimeout(()=>submit(buffer),session.config.gap_ms);
+  }
+}
+function requestPaddleSubmit(){
+  if(mode==="receive"||phase!=="answer"||!buffer||submitRequested)return;
+  cancelSubmitTimer();
+  if(keyer.busy){
+    // Let every tap already in the queue reach the answer buffer before grading.
+    submitRequested=true;keyer.releaseAll();
+  }else submit(buffer);
+}
 const keyer=new PaddleKeyer({
   unitMs:()=>1200/(session?.config.wpm||20),
   onElement:(symbol,duration)=>{
     if(phase!=="answer")return;
-    clearTimeout(submitTimer);submitTimer=null;buffer+=symbol;
+    cancelSubmitTimer();
+    buffer+=symbol;
     text("morse-buffer",buffer.replaceAll(".","·").replaceAll("-","−"));
-    if(ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,session.config);
-    if(buffer.length>=12){keyer.reset();clearTimeout(submitTimer);submitTimer=setTimeout(()=>submit(buffer),duration+session.config.gap_ms);}
+    // A sidetone problem must never interrupt input capture.
+    try{if(ctx?.state==="running")toneAt(ctx.currentTime+.005,duration/1000,session.config);}
+    catch(e){console.warn("CW sidetone:",e);}
+    if(buffer.length>=12){
+      keyer.reset();
+      if(submitRequested)submit(buffer);else scheduleAutoSubmit();
+    }
   },
-  onIdle:()=>{if(buffer && phase==="answer"){clearTimeout(submitTimer);submitTimer=setTimeout(()=>submit(buffer),session.config.gap_ms);}}
+  onIdle:()=>{
+    if(submitRequested&&phase==="answer"&&buffer){submitRequested=false;submit(buffer);}
+    else scheduleAutoSubmit();
+  }
 });
 function paddle(symbol,down){
   if(mode==="receive"||phase!=="answer")return;
   const id=symbol==="."?"dit-paddle":"dah-paddle";$(id).classList.toggle("pressed",down);
-  if(down){clearTimeout(submitTimer);submitTimer=null;if(buffer.length<12)keyer.press(symbol);}else keyer.release(symbol);
+  if(down&&!submitRequested){cancelSubmitTimer();if(buffer.length+keyer.memory.length<12)keyer.press(symbol);}
+  else if(!down)keyer.release(symbol);
 }
 async function start(){
   if(!profile||!poolFor()||!["idle","complete"].includes(phase))return;
@@ -228,7 +267,7 @@ async function prompt(character){
   }
   if(token!==serial)return;
   setStage("answer");text("prompt-heading",mode==="receive"?"What did you hear?":mode==="send"?"Send this character":"Repeat the pattern");
-  text("prompt-caption",mode==="receive"?"Type your answer.":mode==="send"?"Hold or tap the paddles, then pause.":"Use the paddles to reproduce what you heard.");
+  text("prompt-caption",mode==="receive"?"Type your answer.":session.config.auto_submit?"Key the pattern, then pause or press Space or Enter.":"Key the entire pattern, then press Space or Enter to submit.");
   if(mode==="receive")$("receive-answer").focus();else document.activeElement?.blur();
 }
 async function submit(value){
@@ -265,7 +304,7 @@ function endSession(){
 }
 function settingChanged(){
   if(!profile||!["idle","complete"].includes(phase))return;
-  const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");
+  const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");$("gap-ms").disabled=!s.auto_submit;
   if(phase==="complete")renderIdle();else{renderPool();renderMetrics();}
   saveSettings();
 }
@@ -276,17 +315,19 @@ document.addEventListener("keydown",e=>{
   if(mapping){
     e.preventDefault();e.stopPropagation();
     if(e.code==="Escape"){cancelMapping();return;}
-    if(["Enter","Tab","Unidentified"].includes(e.code)||e.repeat){text("key-hint","Choose a different physical key (Enter and Tab are reserved).");return;}
+    if(reservedKeys.has(e.code)||e.repeat){text("key-hint","Choose another key (Space, Enter, Backspace and navigation controls are reserved).");return;}
     const other=mapping==="dit_key"?"dah_key":"dit_key";
     if(e.code===keys[other]){text("key-hint","Dit and dah must have different bindings.");return;}
     keys[mapping]=e.code;cancelMapping();saveSettings();return;
   }
   if(phase!=="answer")return;
   if(mode!=="receive"){
+    if(["Space","Enter","NumpadEnter"].includes(e.code)){
+      e.preventDefault();e.stopPropagation();if(!e.repeat)requestPaddleSubmit();return;
+    }
+    if(e.code==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat){cancelInput();stopAudio();}return;}
     const symbol=e.code===keys.dit_key?".":e.code===keys.dah_key?"-":null;
     if(symbol){e.preventDefault();e.stopPropagation();if(!e.repeat)paddle(symbol,true);return;}
-    if(e.code==="Enter"&&buffer){e.preventDefault();submit(buffer);}
-    if(e.code==="Backspace"&&buffer){e.preventDefault();cancelInput();}
   }else if(!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1&&course.morse[e.key.toUpperCase()]){
     e.preventDefault();$("receive-answer").value=e.key.toUpperCase();submit(e.key);
   }
@@ -296,7 +337,12 @@ document.addEventListener("keyup",e=>{
     e.preventDefault();paddle(e.code===keys.dit_key?".":"-",false);
   }
 });
-window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){cancelInput();stopAudio();}});
+window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){
+  // Release stuck keys on loss of focus, but never erase the answer so far.
+  cancelSubmitTimer();submitRequested=false;keyer.releaseAll();
+  for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
+}});
+window.addEventListener("focus",()=>{if(phase==="answer"&&mode!=="receive"&&!keyer.busy)scheduleAutoSubmit();});
 for(const [id,symbol] of [["dit-paddle","."],["dah-paddle","-"]]){
   const el=$(id);el.addEventListener("pointerdown",e=>{e.preventDefault();el.setPointerCapture(e.pointerId);paddle(symbol,true);});
   for(const event of ["pointerup","pointercancel","lostpointercapture"])el.addEventListener(event,e=>{e.preventDefault();paddle(symbol,false);});
@@ -313,7 +359,7 @@ $("test-tone").addEventListener("click",async()=>{try{await playPattern(".-",set
 $("start").addEventListener("click",()=>{cancelMapping();start();});
 $("stop").addEventListener("click",endSession);$("replay").addEventListener("click",()=>prompt(session.question));$("skip").addEventListener("click",()=>submit(""));
 $("next").addEventListener("click",()=>{if(phase==="feedback"&&session?.next)prompt(session.next);});
-$("retry").addEventListener("click",()=>submit(pending.answer));$("clear-input").addEventListener("click",()=>{cancelInput();stopAudio();});$("submit-input").addEventListener("click",()=>{if(buffer)submit(buffer);});
+$("retry").addEventListener("click",()=>submit(pending.answer));$("clear-input").addEventListener("click",()=>{cancelInput();stopAudio();});$("submit-input").addEventListener("click",requestPaddleSubmit);
 $("profile-select").addEventListener("change",()=>{const id=$("profile-select").value;if(id)openProfile(id);});
 $("new-profile").addEventListener("click",()=>{$("dialog-name").value="";$("profile-dialog").showModal();$("dialog-name").focus();});
 $("cancel-profile").addEventListener("click",()=>$("profile-dialog").close());

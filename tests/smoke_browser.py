@@ -1,6 +1,7 @@
-"""Optional local browser smoke test; run with an isolated running CW Trainer server."""
-from playwright.sync_api import sync_playwright
+"""Browser regression test; run with an isolated running CW Trainer server."""
+from playwright.sync_api import sync_playwright, expect
 import os
+from uuid import uuid4
 
 ROOT = os.getenv("CW_TEST_URL", "http://127.0.0.1:8765")
 
@@ -11,51 +12,91 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto(ROOT)
-    page.locator("#profile-name").fill("Browser smoke")
+    page.locator("#profile-name").fill("Browser smoke "+uuid4().hex[:8])
     page.locator("#profile-form button").click()
     page.locator("#dashboard").wait_for(state="visible")
-    page.screenshot(path="/tmp/cw-trainer-dashboard.png",full_page=True)
     morse = page.request.get(ROOT+"/api/course").json()["morse"]
+
     def start(mode):
         page.locator(f'[data-mode="{mode}"]').click()
         with page.expect_response(lambda r: r.url.endswith("/sessions") and r.request.method=="POST") as info:
             page.locator("#start").click()
         question = info.value.json()["question"]
-        page.wait_for_function("document.getElementById('stage').textContent === 'YOUR TURN'",timeout=8000)
+        expect(page.locator("#stage")).to_have_text("YOUR TURN",timeout=8000)
         return question
+
     def mark_correct(action):
         with page.expect_response(lambda r:r.url.endswith("/answer") and r.request.method=="POST") as info:
             action()
         assert info.value.json()["result"]["correct"], info.value.json()
         page.locator("#feedback").wait_for(state="visible")
+
+    def stop():
+        page.locator("#stop").click()
+        expect(page.locator("#stage")).to_have_text("READY")
+
+    def tap(symbol,dit="ControlLeft",dah="ControlRight"):
+        key=dit if symbol=="." else dah
+        page.keyboard.down(key)
+        page.keyboard.up(key)
+
+    def displayed(pattern):
+        return pattern.replace(".","·").replace("-","−")
+
+    # Receive remains immediate and is independent of paddle submission.
     q=start("receive")
     mark_correct(lambda:page.keyboard.press(q))
-    page.locator("#stop").click()
-    page.wait_for_function("document.getElementById('stage').textContent === 'READY'")
-    def paddle(q,dit="ControlLeft",dah="ControlRight"):
-        for s in morse[q]:
-            k=dit if s=="." else dah
-            page.keyboard.down(k)
-            page.keyboard.up(k)
-            page.wait_for_timeout(250 if s=="-" else 140)
-        page.keyboard.press("Enter")
+    stop()
+
+    # Reproduce the reported issue: multiple discrete paddle taps, including a
+    # pause longer than the former 700ms timeout, must remain in the box.
     q=start("send")
-    mark_correct(lambda:paddle(q))
-    page.locator("#stop").click()
+    pattern=morse[q]
+    for i,s in enumerate(pattern):
+        tap(s)
+        expect(page.locator("#morse-buffer")).to_have_text(displayed(pattern[:i+1]))
+        page.wait_for_timeout(950)
+        expect(page.locator("#stage")).to_have_text("YOUR TURN")
+    mark_correct(lambda:page.keyboard.press("Space"))
+    stop()
+
+    # Follow mode: queue taps rapidly and hit Space immediately; grading must
+    # wait until all queued tones have been processed.
+    q=start("follow")
+    def rapid_answer():
+        for s in morse[q]:tap(s)
+        page.keyboard.press("Space")
+    mark_correct(rapid_answer)
+    stop()
+
+    # Alternate mappings and Enter still work; reserved Space cannot be a paddle.
     page.locator("#dit-key").click()
+    page.keyboard.press("Space")
+    expect(page.locator("#dit-key")).to_have_text("Press a key…")
     page.keyboard.press("BracketLeft")
-    assert page.locator("#dit-key").inner_text()=="["
+    expect(page.locator("#dit-key")).to_have_text("[")
     page.locator("#dah-key").click()
     page.keyboard.press("BracketRight")
+    q=start("send")
+    def enter_answer():
+        for s in morse[q]:tap(s,"BracketLeft","BracketRight")
+        page.keyboard.press("Enter")
+    mark_correct(enter_answer)
+    stop()
+
+    # Optional auto-submit remains available and can be stored.
+    page.locator("#auto-submit").check()
     q=start("follow")
-    mark_correct(lambda:paddle(q,"BracketLeft","BracketRight"))
-    page.locator("#stop").click()
+    def auto_answer():
+        for s in morse[q]:tap(s,"BracketLeft","BracketRight")
+    mark_correct(auto_answer)
+    stop()
     page.reload()
     page.locator("#dashboard").wait_for(state="visible")
-    assert page.locator("#dit-key").inner_text()=="["
+    expect(page.locator("#dit-key")).to_have_text("[")
+    expect(page.locator("#auto-submit")).to_be_checked()
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
-    page.screenshot(path="/tmp/cw-trainer-mobile.png",full_page=True)
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser smoke test passed: receive, send, follow, remapping, saved profile, mobile layout.")
+    print("Browser regression passed: receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, persistence, mobile layout.")
     browser.close()
