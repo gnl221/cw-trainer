@@ -16,15 +16,15 @@ class TrainerTests(unittest.TestCase):
         self.pid = self.profile["id"]
 
     def start(self, mode="receive", lesson=1, **settings):
-        config = Settings(rounds=10, **settings).model_dump()
+        config = Settings(rounds=settings.pop("rounds", 25), **settings).model_dump()
         r = self.client.post(f"/api/profiles/{self.pid}/sessions",json={
             "mode":mode,"lesson":lesson,"settings":config})
         self.assertEqual(r.status_code,200,r.text)
         return r.json()
 
-    def answer(self, sid, i, answer):
+    def answer(self, sid, i, answer, response_ms=None):
         r = self.client.post(f"/api/profiles/{self.pid}/sessions/{sid}/answer",
-                             json={"index":i,"answer":answer})
+                             json={"index":i,"answer":answer,"response_ms":response_ms})
         self.assertEqual(r.status_code,200,r.text)
         return r.json()
 
@@ -50,13 +50,13 @@ class TrainerTests(unittest.TestCase):
         r=self.complete("receive",s,errors=1)
         self.assertTrue(r["passed"])
         self.assertTrue(r["advanced"])
-        self.assertEqual(r["correct"],9)
+        self.assertEqual(r["correct"],24)
         self.assertEqual(r["profile"]["settings"]["wpm"],21)
         self.assertEqual(r["profile"]["progress"]["receive"]["lesson"],2)
         self.assertEqual(r["profile"]["progress"]["send"]["lesson"],1)
         reloaded=self.client.get(f"/api/profiles/{self.pid}").json()
-        self.assertEqual(reloaded["stats"]["receive"]["attempts"],10)
-        self.assertEqual(reloaded["history"][0]["correct"],9)
+        self.assertEqual(reloaded["stats"]["receive"]["attempts"],25)
+        self.assertEqual(reloaded["history"][0]["correct"],24)
         self.assertEqual(self.client.post("/api/profiles",json={"name":self.profile["name"].upper()}).json()["id"],self.pid)
 
     def test_send_and_follow_independent(self):
@@ -79,10 +79,10 @@ class TrainerTests(unittest.TestCase):
         retry=self.answer(s["id"],0,"?")
         self.assertEqual(res["result"],retry["result"])
         self.assertEqual(retry["answered"],1)
-        for i in range(1,10):r=self.answer(s["id"],i,"")
+        for i in range(1,25):r=self.answer(s["id"],i,"")
         self.assertFalse(r["passed"])
-        again=self.answer(s["id"],9,"")
-        self.assertEqual(again["profile"]["stats"]["receive"]["attempts"],10)
+        again=self.answer(s["id"],24,"")
+        self.assertEqual(again["profile"]["stats"]["receive"]["attempts"],25)
         self.assertEqual(again["profile"]["stats"]["receive"]["sessions"],1)
 
     def test_invalid_settings_and_empty_pool(self):
@@ -110,15 +110,75 @@ class TrainerTests(unittest.TestCase):
     def test_legacy_profile_defaults_to_manual_submit(self):
         legacy=Settings().model_dump()
         del legacy["auto_submit"]
+        legacy["rounds"]=20
         with db() as con:
             con.execute("UPDATE profiles SET settings=? WHERE id=?", (json.dumps(legacy),self.pid))
         existing=self.client.get(f"/api/profiles/{self.pid}").json()
         self.assertFalse(existing["settings"]["auto_submit"])
+        self.assertEqual(existing["settings"]["rounds"],25)
         existing["settings"]["auto_submit"]=True
         r=self.client.put(f"/api/profiles/{self.pid}/settings",json=existing["settings"])
         self.assertEqual(r.status_code,200,r.text)
         updated=self.client.get(f"/api/profiles/{self.pid}").json()
         self.assertTrue(updated["settings"]["auto_submit"])
+
+    def test_session_lengths_and_150th_answer(self):
+        for rounds in (25, 50, 75, 100, 150):
+            self.assertEqual(self.start(rounds=rounds)["total"], rounds)
+        s=self.start(rounds=150)
+        r=self.complete("receive",s)
+        self.assertTrue(r["done"])
+        self.assertEqual(r["answered"],150)
+        self.assertEqual(r["correct"],150)
+
+    def test_timing_and_mode_baselines(self):
+        s=self.start("receive")
+        q=s["question"]
+        r=self.answer(s["id"],0,q,1200)
+        self.assertEqual(r["session_stats"]["avg_ms"],1200)
+        self.assertEqual(r["session_stats"]["characters"][q]["timed"],1)
+        retry=self.answer(s["id"],0,q,7)
+        self.assertEqual(retry["result"]["response_ms"],1200)
+        r=self.answer(s["id"],1,"?",100)
+        self.assertEqual(r["session_stats"]["avg_ms"],1200)
+        self.assertEqual(r["result"]["response_ms"],100)
+        r=self.answer(s["id"],2,"",900)
+        self.assertIsNone(r["result"]["response_ms"])
+        self.assertEqual(r["session_stats"]["timed"],1)
+        same=self.start("receive")
+        self.assertEqual(same["baseline"]["avg_ms"],1200)
+        self.assertEqual(same["comparison"]["characters"][q]["avg_ms"],1200)
+        self.assertIsNone(self.start("receive",wpm=25)["comparison"]["avg_ms"])
+        self.assertIsNone(self.start("send")["baseline"]["avg_ms"])
+        r=self.answer(same["id"],0,same["question"],600)
+        p=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertEqual(p["stats"]["receive"]["avg_ms"],900)
+        self.assertEqual(p["latest"]["receive"]["stats"]["avg_ms"],600)
+        self.assertEqual(p["latest"]["receive"]["comparison"]["avg_ms"],1200)
+
+    def test_manual_vs_auto_comparison(self):
+        s=self.start("send")
+        self.answer(s["id"],0,MORSE[s["question"]],900)
+        self.assertEqual(self.start("send")["comparison"]["avg_ms"],900)
+        self.assertIsNone(self.start("send",auto_submit=True)["comparison"]["avg_ms"])
+
+    def test_reset_mode_preserves_progress_and_other_modes(self):
+        s=self.start("receive")
+        self.complete("receive",s)
+        s2=self.start("send")
+        self.answer(s2["id"],0,MORSE[s2["question"]],1500)
+        r=self.client.post(f"/api/profiles/{self.pid}/stats/receive/reset",json={})
+        self.assertEqual(r.status_code,200,r.text)
+        p=r.json()
+        self.assertEqual(p["progress"]["receive"]["lesson"],2)
+        self.assertEqual(p["stats"]["receive"]["attempts"],0)
+        self.assertIsNone(p["latest"]["receive"])
+        self.assertEqual(p["stats"]["send"]["avg_ms"],1500)
+        new=self.start("receive",lesson=2)
+        self.assertIsNone(new["baseline"]["avg_ms"])
+        self.answer(new["id"],0,new["question"],700)
+        p=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertEqual(p["stats"]["receive"]["avg_ms"],700)
 
     def test_profile_isolation(self):
         s=self.start()

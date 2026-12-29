@@ -28,8 +28,13 @@ with sync_playwright() as p:
     def mark_correct(action):
         with page.expect_response(lambda r:r.url.endswith("/answer") and r.request.method=="POST") as info:
             action()
-        assert info.value.json()["result"]["correct"], info.value.json()
+        result=info.value.json()
+        assert result["result"]["correct"], result
+        assert result["result"]["response_ms"] is not None, result
         page.locator("#feedback").wait_for(state="visible")
+        expect(page.locator("#session-average")).not_to_have_text("—")
+        expect(page.locator("#running-average")).not_to_have_text("—")
+        return result
 
     def stop():
         page.locator("#stop").click()
@@ -43,9 +48,18 @@ with sync_playwright() as p:
     def displayed(pattern):
         return pattern.replace(".","·").replace("-","−")
 
-    # Receive remains immediate and is independent of paddle submission.
+    # Receive remains immediate; a deliberate long break must not count.
+    assert page.locator("#rounds option").all_text_contents()==["25","50","75","100","150"]
     q=start("receive")
-    mark_correct(lambda:page.keyboard.press(q))
+    page.locator("#pause").click()
+    expect(page.locator("#stage")).to_have_text("PAUSED")
+    page.wait_for_timeout(2200)
+    page.keyboard.press(q)
+    expect(page.locator("#stage")).to_have_text("PAUSED")
+    page.locator("#pause").click()
+    expect(page.locator("#stage")).to_have_text("YOUR TURN")
+    result=mark_correct(lambda:page.keyboard.press(q))
+    assert result["result"]["response_ms"]<2000, result
     stop()
 
     # Reproduce the reported issue: multiple discrete paddle taps, including a
@@ -55,6 +69,13 @@ with sync_playwright() as p:
     for i,s in enumerate(pattern):
         tap(s)
         expect(page.locator("#morse-buffer")).to_have_text(displayed(pattern[:i+1]))
+        if i==0:
+            page.locator("#pause").click()
+            expect(page.locator("#stage")).to_have_text("PAUSED")
+            page.wait_for_timeout(1100)
+            page.locator("#pause").click()
+            expect(page.locator("#stage")).to_have_text("YOUR TURN")
+            expect(page.locator("#morse-buffer")).to_have_text(displayed(pattern[:i+1]))
         page.wait_for_timeout(950)
         expect(page.locator("#stage")).to_have_text("YOUR TURN")
     mark_correct(lambda:page.keyboard.press("Space"))
@@ -95,8 +116,27 @@ with sync_playwright() as p:
     page.locator("#dashboard").wait_for(state="visible")
     expect(page.locator("#dit-key")).to_have_text("[")
     expect(page.locator("#auto-submit")).to_be_checked()
+    # Profile timing survives reload. Reset only the chosen mode and leave
+    # other response-time statistics and course progression intact.
+    pid=page.locator("#profile-select").input_value()
+    before=page.request.get(ROOT+"/api/profiles/"+pid).json()
+    assert before["stats"]["receive"]["timed"]>=1
+    assert before["stats"]["send"]["timed"]>=1
+    assert before["stats"]["follow"]["timed"]>=1
+    page.locator("#profile-stats").click()
+    expect(page.locator("#stats-dialog")).to_be_visible()
+    page.once("dialog",lambda dialog:dialog.accept())
+    with page.expect_response(lambda r:r.url.endswith("/stats/receive/reset")) as info:
+        page.locator('[data-reset-mode="receive"]').click()
+    after=info.value.json()
+    assert after["stats"]["receive"]["timed"]==0
+    assert after["stats"]["send"]==before["stats"]["send"]
+    assert after["stats"]["follow"]==before["stats"]["follow"]
+    assert after["progress"]==before["progress"]
+    expect(page.locator('[data-reset-mode="receive"]')).to_be_disabled()
+    page.locator("#close-stats").click()
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, persistence, mobile layout.")
+    print("Browser regression passed: receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, mobile layout.")
     browser.close()

@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/keyer.test.js
+      - run: node --test tests/*.test.js
       - name: Install browser test dependencies
         run: |
           pip install playwright

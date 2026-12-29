@@ -14,7 +14,7 @@ from uuid import uuid4
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 BASE = Path(__file__).parent
 DB_PATH = Path(os.environ.get("CW_DB", str(BASE / "data" / "trainer.sqlite3")))
@@ -47,11 +47,17 @@ class Settings(BaseModel):
     gap_ms: int = Field(default=700, ge=250, le=2500)
     dit_key: str = Field(default="ControlLeft", min_length=1, max_length=40)
     dah_key: str = Field(default="ControlRight", min_length=1, max_length=40)
-    rounds: Literal[10, 20, 30, 50, 100] = 20
+    rounds: Literal[25, 50, 75, 100, 150] = 25
     alphabet: bool = True
     numbers: bool = True
     symbols: bool = True
     scope: Literal["course", "learned", "free"] = "course"
+
+    @field_validator("rounds", mode="before")
+    @classmethod
+    def legacy_rounds(cls, value):
+        # Preserve old databases and historical sessions; questions remain unchanged.
+        return 25 if value in (10, 20, 30) else value
 
     @model_validator(mode="after")
     def unique_keys(self):
@@ -73,8 +79,9 @@ class SessionRequest(BaseModel):
 
 
 class AnswerRequest(BaseModel):
-    index: int = Field(ge=0, le=99)
+    index: int = Field(ge=0, le=149)
     answer: str = Field(max_length=20)
+    response_ms: int | None = Field(default=None, ge=0, le=86_400_000)
 
 
 def course_pool(lesson: int, scope: str = "course") -> str:
@@ -136,6 +143,10 @@ def init_db():
           questions TEXT NOT NULL, answers TEXT NOT NULL DEFAULT '[]',
           created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
           finished TEXT, advanced INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS stat_resets (
+          profile_id INTEGER NOT NULL REFERENCES profiles(id),
+          mode TEXT NOT NULL, after_rowid INTEGER NOT NULL,
+          PRIMARY KEY(profile_id, mode));
         """)
 
 
@@ -146,35 +157,93 @@ def require_profile(con, pid):
     return p
 
 
+def empty_stats():
+    return {"correct": 0, "attempts": 0, "sessions": 0, "timed": 0,
+            "response_total_ms": 0, "avg_ms": None, "characters": {}}
+
+
+def add_answer(stats, answer):
+    """Keep accuracy for all attempts; only correct, timed responses count toward speed."""
+    entry = stats["characters"].setdefault(answer["character"], {
+        "attempts": 0, "correct": 0, "timed": 0, "response_total_ms": 0, "avg_ms": None})
+    for target in (stats, entry):
+        target["attempts"] += 1
+        target["correct"] += int(answer["correct"])
+        elapsed = answer.get("response_ms")
+        if answer["correct"] and elapsed is not None:
+            target["timed"] += 1
+            target["response_total_ms"] += elapsed
+            target["avg_ms"] = target["response_total_ms"] / target["timed"]
+
+
+def summarize_answers(answers):
+    stats = empty_stats()
+    for answer in answers:
+        add_answer(stats, answer)
+    return stats
+
+
+def visible_sessions(con, pid, mode=None):
+    """A reset excludes earlier sessions without deleting data or course progress."""
+    sql = """SELECT s.* FROM sessions s LEFT JOIN stat_resets r
+           ON r.profile_id=s.profile_id AND r.mode=s.mode
+           WHERE s.profile_id=? AND s.rowid>COALESCE(r.after_rowid,0)"""
+    args = [pid]
+    if mode is not None:
+        sql += " AND s.mode=?"
+        args.append(mode)
+    return con.execute(sql + " ORDER BY s.rowid DESC", args)
+
+
+def comparable(mode, first, second):
+    # Compare like with like. Auto-submit and manual paddle timing differ.
+    return first["wpm"] == second["wpm"] and (
+        mode == "receive" or first.get("auto_submit", False) == second.get("auto_submit", False))
+
+
+def mode_baselines(con, pid, mode, settings):
+    running, comparison = empty_stats(), empty_stats()
+    for row in visible_sessions(con, pid, mode):
+        same = comparable(mode, settings, json.loads(row["settings"]))
+        for answer in json.loads(row["answers"]):
+            add_answer(running, answer)
+            if same:
+                add_answer(comparison, answer)
+    return running, comparison
+
+
 def profile_data(con, pid):
     p = require_profile(con, pid)
     progress = {row["mode"]: {"lesson": row["lesson"], "mastered": row["mastered"]}
                 for row in con.execute("SELECT * FROM progress WHERE profile_id=?", (pid,))}
-    stats = {mode: {"correct": 0, "attempts": 0, "sessions": 0,
-                    "characters": {}} for mode in MODES}
+    stats = {mode: empty_stats() for mode in MODES}
+    latest = {mode: None for mode in MODES}
     history = []
-    for row in con.execute("SELECT * FROM sessions WHERE profile_id=? ORDER BY created DESC, rowid DESC", (pid,)):
-        s = stats[row["mode"]]
+    for row in visible_sessions(con, pid):
+        mode = row["mode"]
+        total = stats[mode]
         answers = json.loads(row["answers"])
-        for a in answers:
-            s["attempts"] += 1
-            s["correct"] += a["correct"]
-            entry = s["characters"].setdefault(a["character"], {"attempts": 0, "correct": 0})
-            entry["attempts"] += 1
-            entry["correct"] += a["correct"]
+        config = json.loads(row["settings"])
+        if answers and latest[mode] is None:
+            latest[mode] = {"stats": summarize_answers(answers), "comparison": empty_stats(),
+                            "wpm": config["wpm"], "auto_submit": config.get("auto_submit", False),
+                            "lesson": row["lesson"], "complete": bool(row["finished"])}
+        elif latest[mode] is not None and comparable(mode, latest[mode], config):
+            for answer in answers:
+                add_answer(latest[mode]["comparison"], answer)
+        for answer in answers:
+            add_answer(total, answer)
         if row["finished"]:
-            s["sessions"] += 1
+            total["sessions"] += 1
             if len(history) < 20:
-                history.append({"mode": row["mode"], "lesson": row["lesson"],
-                                "wpm": json.loads(row["settings"])["wpm"],
-                                "scope": json.loads(row["settings"])["scope"],
-                                "correct": sum(a["correct"] for a in answers),
+                history.append({"mode": mode, "lesson": row["lesson"], "wpm": config["wpm"],
+                                "scope": config["scope"], "correct": sum(a["correct"] for a in answers),
                                 "total": len(answers), "date": row["finished"]})
     return {"id": p["id"], "name": p["name"], "settings": Settings.model_validate_json(p["settings"]).model_dump(),
-            "progress": progress, "stats": stats, "history": history}
+            "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.1.1")
+app = FastAPI(title="CW Trainer", version="0.2.0")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -231,6 +300,19 @@ def settings(pid: int, body: Settings):
         return {"settings": body.model_dump()}
 
 
+@app.post("/api/profiles/{pid}/stats/{mode}/reset")
+def reset_stats(pid: int, mode: Literal["receive", "send", "follow"]):
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        require_profile(con, pid)
+        watermark = con.execute("SELECT COALESCE(MAX(rowid),0) FROM sessions WHERE profile_id=? AND mode=?",
+                                (pid, mode)).fetchone()[0]
+        con.execute("""INSERT INTO stat_resets(profile_id,mode,after_rowid) VALUES(?,?,?)
+                    ON CONFLICT(profile_id,mode) DO UPDATE SET after_rowid=excluded.after_rowid""",
+                    (pid, mode, watermark))
+        return profile_data(con, pid)
+
+
 @app.post("/api/profiles/{pid}/sessions")
 def start_session(pid: int, body: SessionRequest):
     pool = filtered_pool(body.lesson, body.settings)
@@ -241,10 +323,12 @@ def start_session(pid: int, body: SessionRequest):
     sid = uuid4().hex
     with db() as con:
         require_profile(con, pid)
+        running, comparison = mode_baselines(con, pid, body.mode, body.settings.model_dump())
         con.execute("INSERT INTO sessions(id,profile_id,mode,lesson,settings,questions) VALUES(?,?,?,?,?,?)",
                     (sid, pid, body.mode, body.lesson, body.settings.model_dump_json(), json.dumps(questions)))
         con.execute("UPDATE profiles SET settings=? WHERE id=?", (body.settings.model_dump_json(), pid))
-    return {"id": sid, "question": questions[0], "total": len(questions), "pool": pool}
+    return {"id": sid, "question": questions[0], "total": len(questions), "pool": pool,
+            "baseline": running, "comparison": comparison}
 
 
 @app.post("/api/profiles/{pid}/sessions/{sid}/answer")
@@ -264,7 +348,8 @@ def answer(pid: int, sid: str, body: AnswerRequest):
             expected = char if row["mode"] == "receive" else MORSE[char]
             response = body.answer.strip().upper()
             answers.append({"character": char, "expected": expected,
-                            "answer": response, "correct": response == expected})
+                            "answer": response, "correct": response == expected,
+                            "response_ms": body.response_ms if response else None})
             con.execute("UPDATE sessions SET answers=? WHERE id=?", (json.dumps(answers), sid))
         result = answers[body.index]
         done = len(answers) == len(questions)
@@ -294,4 +379,5 @@ def answer(pid: int, sid: str, body: AnswerRequest):
         return {"result": result, "answered": len(answers), "correct": correct,
                 "total": len(questions), "done": done, "passed": passed, "advanced": advanced,
                 "next": None if done else questions[len(answers)],
+                "session_stats": summarize_answers(answers),
                 "profile": profile_data(con, pid) if done else None}

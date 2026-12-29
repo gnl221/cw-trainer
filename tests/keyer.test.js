@@ -67,3 +67,11 @@ test("reset from an element callback cancels its scheduled tick",()=>{
     setTimer:fn=>{scheduled=fn;return 1;},clearTimer:()=>scheduled=null});
   k.press(".");assert.equal(scheduled,null);assert.equal(k.busy,false);
 });
+
+test("pausing retains queued taps and clears held paddles",()=>{
+  const r=rig();r.k.press("-");r.k.press(".");r.k.release(".");
+  r.k.press(".");r.k.suspend();
+  assert.equal(r.k.busy,false);assert.equal(r.k.held.size,0);
+  assert.equal(r.k.memory.length,2);r.k.resume();r.next();r.next();
+  assert.deepEqual(r.emitted.map(x=>x[0]),["-",".","."]);
+});

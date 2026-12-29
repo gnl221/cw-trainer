@@ -45,6 +45,14 @@
       this.timer = this.setTimer(() => this.tick(), duration + unit);
       this.onElement(symbol, duration);
     }
+    suspend() {
+      // Preserve discrete taps already queued; stop repetition and the timer.
+      if(this.timer!==null)this.clearTimer(this.timer);
+      this.timer=null;this.held.clear();this.busy=false;
+    }
+    resume() {
+      if(!this.busy&&this.memory.length)this.tick();
+    }
     reset() {
       if (this.timer !== null) this.clearTimer(this.timer);
       this.timer = null;

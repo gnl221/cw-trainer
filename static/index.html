@@ -4,14 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.1.1">
-<script src="/static/keyer.js?v=0.1.1" defer></script>
-<script src="/static/trainer.js?v=0.1.1" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.2.0">
+<script src="/static/keyer.js?v=0.2.0" defer></script>
+<script src="/static/timing.js?v=0.2.0" defer></script>
+<script src="/static/trainer.js?v=0.2.0" defer></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand"><div class="brand-icon" aria-hidden="true"><i></i><i></i><i></i><i></i></div><div><h1>CW Trainer</h1><span>Morse code training</span></div></div>
-  <div class="profile-select"><div class="avatar" id="avatar">?</div><div><label for="profile-select">Operator profile</label><select id="profile-select"><option value="">Select profile</option></select></div><button id="new-profile" class="secondary" title="Create or open another profile">+ Profile</button></div>
+  <div class="profile-select"><div class="avatar" id="avatar">?</div><div><label for="profile-select">Operator profile</label><select id="profile-select"><option value="">Select profile</option></select></div><button id="profile-stats" class="secondary" disabled>Stats</button><button id="new-profile" class="secondary" title="Create or open another profile">+ Profile</button></div>
 </header>
 <main>
   <section class="welcome" id="welcome">
@@ -42,7 +43,7 @@
         <label class="check-row"><input type="checkbox" id="auto-speed"><span>Auto speed increase<small>+1 WPM after a passing session</small></span></label>
         <div class="inline-label"><label for="tone">Sidetone</label><div><input id="tone" type="number" min="300" max="1200" step="25" value="650" class="compact"><span> Hz</span></div></div>
         <div class="inline-label"><label for="volume">Volume</label><span id="volume-value">50%</span></div><input type="range" id="volume" min="0" max="100" value="50">
-        <div class="inline-label"><label for="rounds">Session length</label><select id="rounds" class="short"><option>10</option><option selected>20</option><option>30</option><option>50</option><option>100</option></select></div>
+        <div class="inline-label"><label for="rounds">Session length</label><select id="rounds" class="short"><option selected>25</option><option>50</option><option>75</option><option>100</option><option>150</option></select></div>
         <div class="line"></div>
         <div class="panel-header"><h3>Paddle mapping</h3><button id="reset-keys" class="text-btn">Reset</button></div>
         <div class="mapping"><span>Dit ·</span><button id="dit-key" class="keybind">Left Ctrl</button></div>
@@ -56,7 +57,7 @@
         <div class="metrics">
           <div class="metric"><span>Course progress</span><strong id="progress-metric">1 <small>/ 37</small></strong><div class="meter"><i id="course-bar"></i></div></div>
           <div class="metric"><span>Mode accuracy</span><strong id="accuracy-metric">—</strong><small id="attempts-metric">No attempts yet</small></div>
-          <div class="metric"><span>Session</span><strong id="session-metric">0 <small>/ 20</small></strong><small id="session-accuracy">Waiting to start</small></div>
+          <div class="metric"><span>Session</span><strong id="session-metric">0 <small>/ 25</small></strong><small id="session-accuracy">Waiting to start</small></div>
         </div>
         <section class="panel practice">
           <div class="practice-top"><div><span class="eyebrow" id="lesson-kicker">LESSON 01</span><h3 id="practice-title">Receive practice</h3></div><span class="badge" id="stage">READY</span></div>
@@ -73,17 +74,28 @@
             </div>
             <div id="feedback" class="feedback" role="status" hidden></div>
           </div>
-          <div class="practice-actions"><button id="start" class="primary">▶ Start session</button><button id="replay" class="secondary" hidden>↻ Replay</button><button id="skip" class="secondary" hidden>Skip</button><button id="next" class="primary" hidden>Next →</button><button id="retry" class="secondary" hidden>Retry save</button><button id="stop" class="text-btn danger" hidden>End session</button></div>
+          <div class="practice-actions"><button id="start" class="primary">▶ Start session</button><button id="replay" class="secondary" hidden>↻ Replay</button><button id="skip" class="secondary" hidden>Skip</button><button id="next" class="primary" hidden>Next →</button><button id="retry" class="secondary" hidden>Retry save</button><button id="pause" class="secondary" hidden>Pause lesson</button><button id="stop" class="text-btn danger" hidden>End session</button></div>
           <div class="practice-footer"><span id="mode-help">Use your keyboard to enter a single character.</span><span id="course-rule">90% to advance</span></div>
         </section>
         <section class="panel character-panel"><div class="panel-header"><div><h3>Practice characters</h3><p class="muted" id="pool-description">Current lesson</p></div><span class="badge neutral" id="pool-count">2 characters</span></div><div class="characters" id="characters"></div></section>
-        <section class="panel history-panel"><div class="panel-header"><h3>Recent sessions</h3><span class="muted">All modes</span></div><div id="history"></div></section>
+        <section class="panel timing-panel">
+          <div class="panel-header"><div><h3>Character response times</h3><p class="muted" id="timing-description">Correct answers only · selected mode</p></div><span class="badge neutral" id="timing-mode">Receive</span></div>
+          <div class="timing-summary"><div><small id="session-average-label">Session average</small><strong id="session-average">—</strong></div><div><small>Running average</small><strong id="running-average">—</strong></div></div>
+          <div class="timing-scroll"><table class="timing-table"><thead><tr><th>Character</th><th>Session avg</th><th>Running avg</th><th>Accuracy</th><th>Trend</th></tr></thead><tbody id="timing-rows"></tbody></table></div>
+          <p class="hint">Trends compare the session with earlier correct responses at the same WPM and submission setting. More than one sample improves reliability.</p>
+        </section>
       </section>
     </div>
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.1.1 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.2.0 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
+<dialog class="stats-dialog" id="stats-dialog">
+  <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
+  <p id="profile-total-stats" class="muted"></p>
+  <div id="profile-mode-stats" class="profile-mode-stats"></div>
+  <p class="hint">Resetting a mode clears its displayed accuracy, timing and session statistics. Your course progress, settings and other modes are preserved.</p>
+</dialog>
 </body>
 </html>

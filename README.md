@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.1.1 alpha** — browser paddle timing fix, Space submission, and optional auto-submit.
+**v0.2.0 alpha** — per-character response-time statistics, pause/resume, per-mode stat resets and longer sessions.
 
 ## Features
 
@@ -31,7 +31,7 @@ keys such as brackets are good alternatives.
   finish before grading. Optional auto-submit after a configurable pause can be
   enabled per profile. Backspace clears the buffer. On-screen paddle buttons also work.
 - Character sequence, independent lesson progression for all three modes,
-  per-character accuracy, session history and selectable session length.
+  per-character accuracy and response speed. Session length: 25, 50, 75, 100 or 150.
 - Optional automatic speed increase (+1 WPM after a completed session with at
   least 90% accuracy, max 45 WPM).
 - Lesson practice, cumulative review, and unrestricted free practice. Alphabet,
@@ -160,12 +160,43 @@ elements. The optional timed-submit pause is independent of WPM. The alpha score
 accuracy of your hand-keyed timing. Browser timers and USB device polling can
 affect exact paddle timing; test with your hardware.
 
+## Response timing and profile statistics
+
+The panel below the practice characters displays a live session average and a
+weighted running average (total correct response time divided by the number of
+timed correct answers), separately for Receive, Send and Follow. Each character
+has its own averages, sample count, accuracy and comparison arrow. Slower
+characters are shown first.
+
+- Receive and Follow start timing once the audio prompt has finished; Send
+  starts when the character is ready to key. Manual submission stops the clock
+  at the submit press; queued paddle tones can finish afterward.
+- Auto-submit excludes the configured wait after the keyer becomes idle.
+  Network time, deliberate pauses and prompt/replay audio do not count.
+  Replaying does not reset previously accumulated response time.
+- Correct answers contribute to the speed averages. Incorrect responses retain
+  their timing in the session data, but contribute only to accuracy in the
+  displayed summaries. Skips and previous untimed data never contribute a
+  fabricated time.
+- Green ↑ shows faster responses versus previous responses at the same WPM
+  and submit mode; red ↓ shows slower. No comparable prior data shows a dash;
+  changes below 1% are treated as unchanged. Sample counts indicate reliability.
+- Pause lesson stops the response clock and audio. Resume preserves the answers
+  already keyed; interrupted prompt audio restarts from the beginning.
+- Open **Stats** next to the profile selector for all modes, cumulative accuracy,
+  total attempts and completed sessions. Reset each mode independently with
+  confirmation. Its statistics restart; lesson progress, settings and other
+  modes remain unchanged. A reset hides earlier statistics without deleting the
+  historical session data.
+- Existing databases upgrade automatically; old length settings of 10, 20 or
+  30 become 25, and previously saved responses remain untimed.
+
 ## Tests
 
 ```bash
 pip install httpx
 python -m unittest discover -s tests -v
-node --test tests/keyer.test.js
+node --test tests/*.test.js
 node --check static/trainer.js
 ```
 

@@ -10,6 +10,8 @@ const pct = (a,b) => b ? Math.round(a/b*100)+"%" : "—";
 let course, profile, mode="receive", mapping=null, session=null, phase="idle";
 let keys={dit_key:"ControlLeft",dah_key:"ControlRight"};
 let buffer="", submitTimer=null, nextTimer=null, pending=null, submitRequested=false;
+const responseClock=new ResponseClock();
+let pausedFrom=null, autoElapsed=null;
 const reservedKeys=new Set(["Space","Enter","NumpadEnter","Backspace","Tab","Escape","Unidentified"]);
 let serial=0, saveQueue=Promise.resolve(), switching=false;
 let ctx=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
@@ -104,14 +106,80 @@ function renderMetrics(){
   text("session-accuracy",answered?pct(session.correct,answered)+" correct":"Waiting to start");
   $("session-bar").style.width=(answered/total*100)+"%";
 }
-function renderHistory(){
-  const root=$("history");root.replaceChildren();
-  if(!profile.history.length){const p=document.createElement("p");p.className="history-empty";p.textContent="Completed training sessions will appear here.";root.append(p);return;}
-  for(const s of profile.history.slice(0,7)){
-    const r=document.createElement("div");r.className="history-row";
-    const fields=[modeNames[s.mode],s.scope==="free"?"Free practice":"Lesson "+s.lesson,s.wpm+" WPM",pct(s.correct,s.total)];
-    fields.forEach((v,i)=>{const el=document.createElement(i===3?"strong":i===2?"small":"span");el.textContent=v;r.append(el);});root.append(r);
+const formatTime=ms=>ms==null?"—":(ms/1000).toFixed(2)+" s";
+const emptyTiming=()=>({attempts:0,correct:0,timed:0,response_total_ms:0,avg_ms:null,characters:{}});
+function mergeTiming(a={},b={}){
+  const timed=(a.timed||0)+(b.timed||0), total=(a.response_total_ms||0)+(b.response_total_ms||0);
+  return {attempts:(a.attempts||0)+(b.attempts||0),correct:(a.correct||0)+(b.correct||0),timed,
+          response_total_ms:total,avg_ms:timed?total/timed:null};
+}
+function trendFor(current,previous){
+  if(!current?.timed||!previous?.timed||!previous.avg_ms)return ["—","trend-flat","No comparable earlier timed answers"];
+  const change=(previous.avg_ms-current.avg_ms)/previous.avg_ms*100;
+  const title="Previous comparable average: "+formatTime(previous.avg_ms)+" ("+previous.timed+" samples)";
+  if(Math.abs(change)<1)return ["≈","trend-flat",title];
+  return [change>0?"↑ "+Math.round(change)+"%":"↓ "+Math.round(Math.abs(change))+"%",change>0?"trend-up":"trend-down",title];
+}
+function renderTiming(){
+  if(!profile)return;
+  const last=profile.latest?.[mode], current=session?.session_stats||(!session&&last?.stats)||emptyTiming();
+  const comparison=session?.comparison||(!session&&last?.comparison)||emptyTiming();
+  const baseline=session?.baseline;
+  const profileStats=profile.stats[mode];
+  const running=baseline&&phase!=="complete"?mergeTiming(baseline,current):profileStats;
+  const runningChar=c=>baseline&&phase!=="complete"?mergeTiming(baseline.characters[c],current.characters[c]):profileStats.characters[c];
+  text("timing-mode",modeNames[mode]);
+  text("session-average-label",session?"Session average":"Last session average");
+  text("session-average",formatTime(current.avg_ms));
+  text("running-average",formatTime(running.avg_ms));
+  const config=session?.config||last;
+  text("timing-description",config?"Correct answers · "+config.wpm+" WPM"+(mode!=="receive"?(config.auto_submit?" · auto submit":" · manual submit"):""):"Correct answers only · selected mode");
+  const pool=session?.pool||poolFor();
+  const chars=[...new Set([...pool,...Object.keys(current.characters||{})])];
+  chars.sort((a,b)=>((current.characters[b]?.avg_ms??runningChar(b)?.avg_ms??-1)-(current.characters[a]?.avg_ms??runningChar(a)?.avg_ms??-1))||a.localeCompare(b));
+  const root=$("timing-rows");root.replaceChildren();
+  for(const c of chars){
+    const recent=current.characters[c], total=runningChar(c), prior=comparison.characters[c];
+    const row=document.createElement("tr");
+    const cell=(value,sub=null,cls=null,title=null)=>{
+      const td=document.createElement("td");td.textContent=value;if(cls)td.className=cls;if(title)td.title=title;
+      if(sub){const small=document.createElement("small");small.textContent=sub;td.append(small);}row.append(td);
+    };
+    cell(c);cell(formatTime(recent?.avg_ms),recent?.timed?recent.timed+" timed":null);
+    cell(formatTime(total?.avg_ms),total?.timed?total.timed+" timed":null);
+    cell(total?.attempts?pct(total.correct,total.attempts):"—",total?.attempts?total.correct+"/"+total.attempts:null);
+    const [label,cls,title]=trendFor(recent,prior);cell(label,null,cls,title);root.append(row);
   }
+  if(!chars.length){const row=document.createElement("tr"),td=document.createElement("td");td.colSpan=5;td.className="no-timing";td.textContent="Choose practice characters to begin.";row.append(td);root.append(row);}
+}
+function renderProfileStats(){
+  text("stats-heading",profile.name+" · statistics");
+  const all=Object.values(profile.stats), total=all.reduce((out,s)=>({attempts:out.attempts+s.attempts,correct:out.correct+s.correct,sessions:out.sessions+s.sessions}),{attempts:0,correct:0,sessions:0});
+  text("profile-total-stats",total.attempts+" total attempts · "+pct(total.correct,total.attempts)+" overall accuracy · "+total.sessions+" completed sessions");
+  const root=$("profile-mode-stats");root.replaceChildren();
+  for(const m of Object.keys(modeNames)){
+    const s=profile.stats[m], card=document.createElement("section");card.className="profile-mode-card";
+    const header=document.createElement("div");header.className="panel-header";
+    const h=document.createElement("h3");h.textContent=modeNames[m]+" · Lesson "+profile.progress[m].lesson;
+    const reset=document.createElement("button");reset.className="secondary danger reset-stat";reset.dataset.resetMode=m;reset.textContent="Reset stats";reset.disabled=!s.attempts&&!s.sessions;
+    reset.addEventListener("click",()=>resetModeStats(m));header.append(h,reset);card.append(header);
+    const grid=document.createElement("div");grid.className="stats-grid";
+    for(const [label,value,detail] of [["Accuracy",pct(s.correct,s.attempts),s.correct+"/"+s.attempts+" correct"],
+      ["Avg response",formatTime(s.avg_ms),s.timed+" timed correct"],["Sessions",s.sessions,s.attempts+" attempts"]]){
+      const div=document.createElement("div"), small=document.createElement("small"), strong=document.createElement("strong"), sub=document.createElement("small");
+      small.textContent=label;strong.textContent=value;sub.textContent=detail;div.append(small,strong,sub);grid.append(div);
+    }
+    card.append(grid);root.append(card);
+  }
+}
+async function resetModeStats(m){
+  if(!profile||!["idle","complete"].includes(phase))return;
+  if(!window.confirm("Reset "+modeNames[m]+" accuracy, response times and session statistics? Lesson progress and other modes will be kept."))return;
+  for(const b of document.querySelectorAll(".reset-stat"))b.disabled=true;
+  try{
+    await saveQueue;profile=await post("/api/profiles/"+profile.id+"/stats/"+m+"/reset",{});
+    renderIdle();renderProfileStats();setError();
+  }catch(e){renderProfileStats();setError("Could not reset stats: "+e.message);}
 }
 function populateLessons(){
   $("lesson").replaceChildren();
@@ -128,25 +196,27 @@ function setControls(active){
   for(const id of configFields)$(id).disabled=active;
   $("gap-ms").disabled=active||!$("auto-submit").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
-  $("profile-select").disabled=active;$("new-profile").disabled=active;
+  $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
 }
 function setStage(stage){
   phase=stage;
-  text("stage",({idle:"READY",starting:"STARTING",playing:"LISTEN",answer:"YOUR TURN",grading:"SAVING",feedback:"RESULT",error:"SAVE ERROR",complete:"COMPLETE"})[stage]||stage);
+  text("stage",({idle:"READY",starting:"STARTING",playing:"LISTEN",answer:"YOUR TURN",grading:"SAVING",feedback:"RESULT",error:"SAVE ERROR",complete:"COMPLETE",paused:"PAUSED"})[stage]||stage);
   const active=!["idle","complete"].includes(stage);
   setControls(active);
   show("start",!active);show("stop",active);show("next",stage==="feedback");
   show("skip",stage==="answer");show("replay",stage==="answer"&&mode!=="send");
   show("retry",stage==="error");show("answer-ui",stage==="answer");$("stop").disabled=stage==="grading";
+  show("pause",["playing","answer","feedback","paused"].includes(stage));
+  text("pause",stage==="paused"?"Resume lesson":"Pause lesson");$("pause").disabled=false;
   show("receive-answer",mode==="receive");show("paddle-answer",mode!=="receive");
   $("receive-answer").disabled=stage!=="answer";$("signal").classList.toggle("playing",stage==="playing");
 }
 function renderIdle(){
-  session=null;pending=null;cancelInput();setStage("idle");
+  session=null;pending=null;pausedFrom=null;responseClock.reset();cancelInput();setStage("idle");
   text("practice-title",modeNames[mode]+" practice");text("prompt-symbol","CW");show("prompt-symbol",true);show("signal",true);show("prompt-character",false);show("feedback",false);
   text("prompt-heading",mode==="send"?"Key the character":"Listen to the character");
   text("prompt-caption",mode==="follow"?"Hear a character and repeat its dit/dah pattern.":"Start a session to practice randomized characters from the selected pool.");
-  text("start","▶ Start session");text("mode-help",modeHelp());renderPool();renderMetrics();renderHistory();
+  text("start","▶ Start session");text("mode-help",modeHelp());renderPool();renderMetrics();renderTiming();
 }
 function selectMode(next){
   if(!profile||session&&!["idle","complete"].includes(phase))return;
@@ -187,8 +257,8 @@ function stopAudio(){
   for(const item of activeAudio){try{item.gain.gain.cancelScheduledValues(ctx.currentTime);item.gain.gain.setValueAtTime(0,ctx.currentTime);item.oscillator.stop();}catch{}}
   activeAudio=[];
 }
-async function playPattern(pattern,s){
-  await audioReady();stopAudio();const d=1.2/s.wpm;let t=ctx.currentTime+.04;
+async function playPattern(pattern,s,token=null){
+  await audioReady();if(token!==null&&token!==serial)return false;stopAudio();const d=1.2/s.wpm;let t=ctx.currentTime+.04;
   for(const symbol of pattern){const length=d*(symbol==="."?1:3);toneAt(t,length,s);t+=length+d;}
   return new Promise(resolve=>{playbackResolve=resolve;playbackTimer=setTimeout(()=>{playbackResolve=null;resolve(true);},Math.max(0,(t-d-ctx.currentTime)*1000)+40);});
 }
@@ -196,22 +266,23 @@ function cancelSubmitTimer(){
   clearTimeout(submitTimer);submitTimer=null;
 }
 function resetPaddles(){
-  cancelSubmitTimer();submitRequested=false;keyer.reset();
+  cancelSubmitTimer();submitRequested=false;autoElapsed=null;keyer.reset();
   for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
 }
 function cancelInput(){
   resetPaddles();buffer="";text("morse-buffer","—");$("receive-answer").value="";
 }
-function cancelAll(){serial++;clearTimeout(nextTimer);stopAudio();cancelInput();}
+function cancelAll(){serial++;clearTimeout(nextTimer);stopAudio();cancelInput();responseClock.reset();pausedFrom=null;}
 function scheduleAutoSubmit(){
   cancelSubmitTimer();
   if(buffer && phase==="answer" && session.config.auto_submit && document.hasFocus()){
-    submitTimer=setTimeout(()=>submit(buffer),session.config.gap_ms);
+    if(autoElapsed===null)autoElapsed=responseClock.elapsed();
+    submitTimer=setTimeout(()=>submit(buffer,autoElapsed),session.config.gap_ms);
   }
 }
 function requestPaddleSubmit(){
   if(mode==="receive"||phase!=="answer"||!buffer||submitRequested)return;
-  cancelSubmitTimer();
+  cancelSubmitTimer();responseClock.pause();$("pause").disabled=true;
   if(keyer.busy){
     // Let every tap already in the queue reach the answer buffer before grading.
     submitRequested=true;keyer.releaseAll();
@@ -221,7 +292,7 @@ const keyer=new PaddleKeyer({
   unitMs:()=>1200/(session?.config.wpm||20),
   onElement:(symbol,duration)=>{
     if(phase!=="answer")return;
-    cancelSubmitTimer();
+    cancelSubmitTimer();autoElapsed=null;
     buffer+=symbol;
     text("morse-buffer",buffer.replaceAll(".","·").replaceAll("-","−"));
     // A sidetone problem must never interrupt input capture.
@@ -240,7 +311,7 @@ const keyer=new PaddleKeyer({
 function paddle(symbol,down){
   if(mode==="receive"||phase!=="answer")return;
   const id=symbol==="."?"dit-paddle":"dah-paddle";$(id).classList.toggle("pressed",down);
-  if(down&&!submitRequested){cancelSubmitTimer();if(buffer.length+keyer.memory.length<12)keyer.press(symbol);}
+  if(down&&!submitRequested){cancelSubmitTimer();autoElapsed=null;if(buffer.length+keyer.memory.length<12)keyer.press(symbol);}
   else if(!down)keyer.release(symbol);
 }
 async function start(){
@@ -251,41 +322,66 @@ async function start(){
     await saveQueue;
     const response=await post("/api/profiles/"+profile.id+"/sessions",{mode,lesson:Number($("lesson").value),settings:config});
     if(token!==serial)return;
-    session={...response,config,answered:0,correct:0};setError();renderMetrics();await prompt(response.question);
+    session={...response,config,answered:0,correct:0,session_stats:emptyTiming()};setError();renderMetrics();renderTiming();await prompt(response.question);
   }catch(e){if(token!==serial)return;setError(e.message);renderIdle();}
 }
-async function prompt(character){
+async function prompt(character,keepElapsed=false){
   if(!session)return;
-  const token=++serial;clearTimeout(nextTimer);cancelInput();session.question=character;
+  const token=++serial;clearTimeout(nextTimer);cancelInput();if(keepElapsed)responseClock.pause();else responseClock.reset();session.question=character;
   show("feedback",false);show("prompt-symbol",false);show("prompt-character",mode==="send");show("signal",mode!=="send");
   text("prompt-character",mode==="send"?character:"");text("prompt-heading",mode==="send"?"Send this character":"Listen carefully");
   text("prompt-caption",mode==="send"?"Use your dit and dah paddles.":"The character is played at "+session.config.wpm+" WPM.");
   if(mode!=="send"){
     setStage("playing");
-    try{const finished=await playPattern(course.morse[character],session.config);if(!finished||token!==serial)return;}
+    try{const finished=await playPattern(course.morse[character],session.config,token);if(!finished||token!==serial)return;}
     catch(e){if(token!==serial)return;setError(e.message);endSession();return;}
   }
   if(token!==serial)return;
+  enterAnswerStage();
+}
+function enterAnswerStage(){
+  show("prompt-character",mode==="send");show("signal",mode!=="send");
   setStage("answer");text("prompt-heading",mode==="receive"?"What did you hear?":mode==="send"?"Send this character":"Repeat the pattern");
   text("prompt-caption",mode==="receive"?"Type your answer.":session.config.auto_submit?"Key the pattern, then pause or press Space or Enter.":"Key the entire pattern, then press Space or Enter to submit.");
   if(mode==="receive")$("receive-answer").focus();else document.activeElement?.blur();
+  responseClock.resume();
 }
-async function submit(value){
+function pauseLesson(){
+  if(!session||!["answer","playing","feedback"].includes(phase)||submitRequested)return;
+  pausedFrom=phase;responseClock.pause();serial++;clearTimeout(nextTimer);cancelSubmitTimer();
+  keyer.suspend();stopAudio();
+  for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
+  setStage("paused");show("feedback",false);show("prompt-character",false);show("signal",false);
+  text("prompt-heading","Lesson paused");text("prompt-caption","Response timing is stopped. Resume when you are ready.");
+}
+function resumeLesson(){
+  if(phase!=="paused"||!session)return;
+  const from=pausedFrom;pausedFrom=null;
+  if(from==="playing")prompt(session.question,true);
+  else if(from==="feedback"&&session.next)prompt(session.next);
+  else{
+    enterAnswerStage();
+    if(mode!=="receive"){
+      keyer.resume();if(!keyer.busy)scheduleAutoSubmit();
+    }
+  }
+}
+async function submit(value,measuredMs=null){
   if(!["answer","error"].includes(phase)||!session)return;
-  if(phase==="answer")pending={index:session.answered,answer:value};
+  if(phase==="answer"){responseClock.pause();pending={index:session.answered,answer:value,response_ms:value?(measuredMs??responseClock.elapsed()):null};}
   const token=++serial;cancelInput();stopAudio();setStage("grading");
   try{
     const result=await post("/api/profiles/"+profile.id+"/sessions/"+session.id+"/answer",pending);
     if(token!==serial)return;
-    pending=null;session.answered=result.answered;session.correct=result.correct;session.next=result.next;
-    renderMetrics();setError();const a=result.result;
+    pending=null;session.answered=result.answered;session.correct=result.correct;session.next=result.next;session.session_stats=result.session_stats;
+    renderMetrics();renderTiming();setError();const a=result.result;
     show("feedback",true);$("feedback").className="feedback "+(a.correct?"good":"bad");
-    text("feedback",(a.correct?"Correct!":"Expected: "+a.character+"   "+course.morse[a.character].replaceAll(".","·").replaceAll("-","−"))+(a.correct?"   "+a.character:""));
+    text("feedback",(a.correct?"Correct!":"Expected: "+a.character+"   "+course.morse[a.character].replaceAll(".","·").replaceAll("-","−"))+(a.correct?"   "+a.character:"")+(a.response_ms!=null?" · "+formatTime(a.response_ms):""));
     show("prompt-character",true);show("signal",false);text("prompt-character",a.character);
     text("prompt-heading",a.correct?"Nice copy":"Keep practicing");text("prompt-caption",a.correct?"":"The next character is a fresh chance.");
     if(result.done){
       profile=result.profile;applySettings(profile.settings);populateLessons();
-      setStage("complete");renderMetrics();renderHistory();renderPool();
+      setStage("complete");renderMetrics();renderTiming();renderPool();
       text("prompt-heading",result.passed?"Session passed!":"Session complete");
       text("prompt-caption",result.advanced?(profile.progress[mode].mastered?"Course mastered in this mode.":"Lesson unlocked: "+profile.progress[mode].lesson):result.passed?"Passing score achieved.":"Aim for 90% in a full course session.");
       text("feedback",result.correct+" / "+result.total+" correct ("+pct(result.correct,result.total)+")");
@@ -300,12 +396,12 @@ async function submit(value){
 function endSession(){
   if(phase==="grading")return; // wait for the current write to resolve
   cancelAll();renderIdle();
-  api("/api/profiles/"+profile.id).then(p=>{if(profile?.id===p.id && phase==="idle"){profile=p;renderMetrics();renderHistory();renderPool();}}).catch(e=>setError(e.message));
+  api("/api/profiles/"+profile.id).then(p=>{if(profile?.id===p.id && phase==="idle"){profile=p;renderMetrics();renderTiming();renderPool();}}).catch(e=>setError(e.message));
 }
 function settingChanged(){
   if(!profile||!["idle","complete"].includes(phase))return;
   const s=settingValues();$("wpm-range").value=s.wpm;text("volume-value",s.volume+"%");$("gap-ms").disabled=!s.auto_submit;
-  if(phase==="complete")renderIdle();else{renderPool();renderMetrics();}
+  if(phase==="complete")renderIdle();else{renderPool();renderMetrics();renderTiming();}
   saveSettings();
 }
 function cancelMapping(){
@@ -339,7 +435,7 @@ document.addEventListener("keyup",e=>{
 });
 window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){
   // Release stuck keys on loss of focus, but never erase the answer so far.
-  cancelSubmitTimer();submitRequested=false;keyer.releaseAll();
+  cancelSubmitTimer();keyer.releaseAll();
   for(const id of ["dit-paddle","dah-paddle"])$(id).classList.remove("pressed");
 }});
 window.addEventListener("focus",()=>{if(phase==="answer"&&mode!=="receive"&&!keyer.busy)scheduleAutoSubmit();});
@@ -350,17 +446,20 @@ for(const [id,symbol] of [["dit-paddle","."],["dah-paddle","-"]]){
 $("receive-answer").addEventListener("input",e=>{if(phase==="answer"&&e.target.value)submit(e.target.value.slice(-1));});
 for(const btn of document.querySelectorAll(".mode"))btn.addEventListener("click",()=>selectMode(btn.dataset.mode));
 for(const id of fieldNames)$(id).addEventListener("change",settingChanged);
-$("lesson").addEventListener("change",()=>{if(phase==="complete")renderIdle();else renderPool();});
+$("lesson").addEventListener("change",()=>{if(phase==="complete")renderIdle();else{renderPool();renderTiming();}});
 $("wpm-range").addEventListener("input",()=>{$("wpm").value=$("wpm-range").value;});$("wpm-range").addEventListener("change",settingChanged);
 $("volume").addEventListener("input",()=>text("volume-value",$("volume").value+"%"));
 for(const [id,field] of [["dit-key","dit_key"],["dah-key","dah_key"]])$(id).addEventListener("click",()=>{mapping=field;updateKeyLabels();text("key-hint","Press the new key, or Escape to cancel.");});
 $("reset-keys").addEventListener("click",()=>{keys={dit_key:"ControlLeft",dah_key:"ControlRight"};cancelMapping();updateKeyLabels();saveSettings();});
 $("test-tone").addEventListener("click",async()=>{try{await playPattern(".-",settingValues());}catch(e){setError(e.message);}});
 $("start").addEventListener("click",()=>{cancelMapping();start();});
-$("stop").addEventListener("click",endSession);$("replay").addEventListener("click",()=>prompt(session.question));$("skip").addEventListener("click",()=>submit(""));
+$("pause").addEventListener("click",()=>phase==="paused"?resumeLesson():pauseLesson());
+$("stop").addEventListener("click",endSession);$("replay").addEventListener("click",()=>prompt(session.question,true));$("skip").addEventListener("click",()=>submit(""));
 $("next").addEventListener("click",()=>{if(phase==="feedback"&&session?.next)prompt(session.next);});
 $("retry").addEventListener("click",()=>submit(pending.answer));$("clear-input").addEventListener("click",()=>{cancelInput();stopAudio();});$("submit-input").addEventListener("click",requestPaddleSubmit);
 $("profile-select").addEventListener("change",()=>{const id=$("profile-select").value;if(id)openProfile(id);});
+$("profile-stats").addEventListener("click",()=>{if(profile){renderProfileStats();$("stats-dialog").showModal();}});
+$("close-stats").addEventListener("click",()=>$("stats-dialog").close());
 $("new-profile").addEventListener("click",()=>{$("dialog-name").value="";$("profile-dialog").showModal();$("dialog-name").focus();});
 $("cancel-profile").addEventListener("click",()=>$("profile-dialog").close());
 $("profile-form").addEventListener("submit",e=>{e.preventDefault();openProfile(null,$("profile-name").value.trim());});
