@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.4.0">
-<script src="/static/keyer.js?v=0.4.0" defer></script>
-<script src="/static/timing.js?v=0.4.0" defer></script>
-<script src="/static/trainer.js?v=0.4.0" defer></script>
-<script src="/static/invaders.js?v=0.4.0" defer></script>
-<script src="/static/game-ui.js?v=0.4.0" defer></script>
-<script src="/static/free-send.js?v=0.4.0" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.4.1">
+<script src="/static/keyer.js?v=0.4.1" defer></script>
+<script src="/static/timing.js?v=0.4.1" defer></script>
+<script src="/static/trainer.js?v=0.4.1" defer></script>
+<script src="/static/invaders.js?v=0.4.1" defer></script>
+<script src="/static/game-ui.js?v=0.4.1" defer></script>
+<script src="/static/free-send.js?v=0.4.1" defer></script>
+<script src="/static/paddle-test.js?v=0.4.1" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -58,7 +59,7 @@
         <label class="check-row"><input type="checkbox" id="auto-submit"><span>Auto-submit keyed answer<small>Off: press Space or Enter to submit</small></span></label>
         <div class="inline-label"><label for="gap-ms">Submit pause</label><div><input id="gap-ms" type="number" min="250" max="2500" step="50" value="700" class="compact"><span> ms</span></div></div>
         <p class="hint" id="key-hint">Select either binding to capture a new keyboard key.</p>
-        <button id="test-tone" class="secondary wide">Test sidetone</button>
+        <div class="keyer-test-actions"><button id="test-tone" class="secondary">Test sidetone</button><button id="test-paddles" class="secondary">Test paddles</button></div>
       </aside>
       <section class="training-column">
         <div class="metrics">
@@ -96,7 +97,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.4.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.4.1 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -132,6 +133,13 @@
   <div class="panel-header free-transcript-heading"><h3>Decoded text</h3><div><button id="free-word-space" class="text-btn">Word space</button><button id="free-reset" class="text-btn">Clear text</button></div></div>
   <div class="free-transcript" id="free-transcript" aria-label="Decoded text" role="log">Your decoded characters will appear here.</div>
   <p class="hint">Unrecognized patterns are shown as [invalid]. Free send does not affect lesson progress or statistics.</p>
+</dialog>
+<dialog id="paddle-test-dialog" class="paddle-test-dialog">
+  <div class="panel-header"><div><h2>Test paddles</h2><p class="muted">Hold one paddle, then press the other. Both indicators should light up independently.</p></div><button id="close-paddle-test" class="secondary">Close</button></div>
+  <div class="paddle-test-state"><div id="test-dit-state" class="paddle-test-indicator"><small>Dit / straight key</small><strong id="test-dit-code"></strong><span id="test-dit-status">Released</span></div><div id="test-dah-state" class="paddle-test-indicator"><small>Dah</small><strong id="test-dah-code"></strong><span id="test-dah-status">Released</span></div></div>
+  <div class="panel-header"><h3>Browser key events</h3><button id="clear-paddle-test" class="text-btn">Clear log</button></div>
+  <div class="key-event-log" role="region" aria-label="Last 16 keyboard transitions"><table><thead><tr><th>Event</th><th>Physical code</th><th>Location</th><th>Repeat flag</th><th>Input</th></tr></thead><tbody id="paddle-test-events"></tbody></table></div>
+  <p id="paddle-test-hint" class="hint">Press and release your physical keys. Events are local to this diagnostic; they do not count toward training.</p>
 </dialog>
 </body>
 </html>

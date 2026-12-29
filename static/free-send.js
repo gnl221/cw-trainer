@@ -97,18 +97,20 @@
   }
   document.addEventListener("keydown",e=>{
     if(!active()||e.target===$("free-gap"))return;
-    const symbol=e.code===config.dit_key?".":e.code===config.dah_key?"-":null;
+    const {code,fresh}=physicalKeyboard.get(e);
+    const symbol=code===config.dit_key?".":code===config.dah_key?"-":null;
     if(symbol||["Space","Enter","NumpadEnter","Backspace"].includes(e.code)){
       e.preventDefault();e.stopImmediatePropagation();
+      if(symbol){if(fresh)paddle(symbol,true);return;}
       if(e.repeat)return;
-      if(symbol)paddle(symbol,true);
-      else if(e.code==="Backspace"){clearInput();stopAudio();}
+      if(e.code==="Backspace"){clearInput();stopAudio();}
       else requestSubmit();
     }
   },true);
   document.addEventListener("keyup",e=>{
-    if(active()&&[config.dit_key,config.dah_key].includes(e.code)){
-      e.preventDefault();e.stopImmediatePropagation();paddle(e.code===config.dit_key?".":"-",false);
+    const {code}=physicalKeyboard.get(e);
+    if(active()&&[config.dit_key,config.dah_key].includes(code)){
+      e.preventDefault();e.stopImmediatePropagation();paddle(code===config.dit_key?".":"-",false);
     }
   },true);
   function releaseOnBlur(){

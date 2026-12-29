@@ -12,6 +12,12 @@ let keys={dit_key:"ControlLeft",dah_key:"ControlRight"};
 let buffer="", submitTimer=null, nextTimer=null, pending=null, submitRequested=false;
 const responseClock=new ResponseClock();
 let pausedFrom=null, autoElapsed=null;
+// Capture physical key state before routing to a lesson, game, or free send.
+const physicalKeyboard=new PhysicalKeyboard();
+window.addEventListener("keydown",event=>physicalKeyboard.observe(event,true),true);
+window.addEventListener("keyup",event=>physicalKeyboard.observe(event,false),true);
+window.addEventListener("blur",()=>physicalKeyboard.clear());
+document.addEventListener("visibilitychange",()=>{if(document.hidden)physicalKeyboard.clear();});
 const reservedKeys=new Set(["Space","Enter","NumpadEnter","Backspace","Tab","Escape","Unidentified"]);
 let serial=0, saveQueue=Promise.resolve(), switching=false;
 let ctx=null, straightAudio=null, activeAudio=[], playbackTimer=null, playbackResolve=null;
@@ -215,7 +221,7 @@ function setControls(active){
   for(const id of configFields)$(id).disabled=active;
   $("gap-ms").disabled=active||!$("auto-submit").checked; $("auto-speed").disabled=active||$("adaptive").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
-  $("open-game").disabled=active; $("open-free-send").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
+  $("test-paddles").disabled=active; $("open-game").disabled=active; $("open-free-send").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
 }
 function setStage(stage){
   phase=stage;
@@ -451,13 +457,14 @@ function cancelMapping(){
   if(!mapping)return;mapping=null;updateKeyLabels();text("key-hint","Select either binding to capture a new keyboard key.");
 }
 document.addEventListener("keydown",e=>{
+  const {code,fresh}=physicalKeyboard.get(e);
   if(mapping){
     e.preventDefault();e.stopPropagation();
-    if(e.code==="Escape"){cancelMapping();return;}
-    if(reservedKeys.has(e.code)||e.repeat){text("key-hint","Choose another key (Space, Enter, Backspace and navigation controls are reserved).");return;}
+    if(code==="Escape"){cancelMapping();return;}
+    if(reservedKeys.has(code)||!fresh){text("key-hint","Choose another key (Space, Enter, Backspace and navigation controls are reserved).");return;}
     const other=mapping==="dit_key"?"dah_key":"dit_key";
-    if(e.code===keys[other]){text("key-hint","Dit and dah must have different bindings.");return;}
-    keys[mapping]=e.code;cancelMapping();saveSettings();return;
+    if(code===keys[other]){text("key-hint","Dit and dah must have different bindings.");return;}
+    keys[mapping]=code;cancelMapping();saveSettings();return;
   }
   if(phase!=="answer")return;
   if(mode!=="receive"){
@@ -465,15 +472,16 @@ document.addEventListener("keydown",e=>{
       e.preventDefault();e.stopPropagation();if(!e.repeat)requestPaddleSubmit();return;
     }
     if(e.code==="Backspace"){e.preventDefault();e.stopPropagation();if(!e.repeat){cancelInput();stopAudio();}return;}
-    const symbol=e.code===keys.dit_key?".":e.code===keys.dah_key?"-":null;
-    if(symbol){e.preventDefault();e.stopPropagation();if(!e.repeat)paddle(symbol,true);return;}
+    const symbol=code===keys.dit_key?".":code===keys.dah_key?"-":null;
+    if(symbol){e.preventDefault();e.stopPropagation();if(fresh)paddle(symbol,true);return;}
   }else if(!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&e.key.length===1&&course.morse[e.key.toUpperCase()]){
     e.preventDefault();$("receive-answer").value=e.key.toUpperCase();submit(e.key);
   }
 });
 document.addEventListener("keyup",e=>{
-  if(mode!=="receive" && [keys.dit_key,keys.dah_key].includes(e.code)){
-    e.preventDefault();paddle(e.code===keys.dit_key?".":"-",false);
+  const {code}=physicalKeyboard.get(e);
+  if(phase==="answer" && mode!=="receive" && [keys.dit_key,keys.dah_key].includes(code)){
+    e.preventDefault();paddle(code===keys.dit_key?".":"-",false);
   }
 });
 window.addEventListener("blur",()=>{if(phase==="answer"&&mode!=="receive"){

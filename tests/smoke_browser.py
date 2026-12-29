@@ -1,6 +1,7 @@
 """Browser regression test; run with an isolated running CW Trainer server."""
 from playwright.sync_api import sync_playwright, expect
 import os
+import re
 from uuid import uuid4
 
 ROOT = os.getenv("CW_TEST_URL", "http://127.0.0.1:8765")
@@ -47,6 +48,85 @@ with sync_playwright() as p:
 
     def displayed(pattern):
         return pattern.replace(".","·").replace("-","−")
+
+    # Default Ctrl bindings: exercise real overlapping browser key events, then
+    # emulate the driver/browser case where a new physical modifier is flagged
+    # as repeat. It must remain an independent contact despite that flag.
+    def control_edge(side, down, repeat=False, raw=None):
+        page.evaluate("""args => document.dispatchEvent(new KeyboardEvent(
+            args.down ? 'keydown' : 'keyup', {
+                code: args.raw || 'Control' + args.side, key: 'Control',
+                location: args.side === 'Left' ? 1 : 2, repeat: args.repeat,
+                ctrlKey: true, bubbles: true, cancelable: true
+            }))""", {"side":side,"down":down,"repeat":repeat,"raw":raw})
+    page.locator("#test-paddles").click()
+    expect(page.locator("#paddle-test-dialog")).to_be_visible()
+    page.keyboard.down("ControlLeft")
+    expect(page.locator("#test-dit-status")).to_have_text("Pressed")
+    page.keyboard.down("ControlRight")
+    expect(page.locator("#test-dah-status")).to_have_text("Pressed")
+    expect(page.locator("#test-dit-status")).to_have_text("Pressed")
+    page.keyboard.up("ControlRight")
+    expect(page.locator("#test-dah-status")).to_have_text("Released")
+    expect(page.locator("#test-dit-status")).to_have_text("Pressed")
+    control_edge("Right",True,True,"ControlLeft") # normalize by modifier location
+    expect(page.locator("#test-dah-status")).to_have_text("Pressed")
+    expect(page.locator("#paddle-test-events tr").first).to_contain_text("Down")
+    expect(page.locator("#paddle-test-events tr").first).to_contain_text("Yes")
+    control_edge("Right",True,True)
+    expect(page.locator("#paddle-test-events tr").first).to_contain_text("Held")
+    control_edge("Right",False)
+    page.keyboard.up("ControlLeft")
+    expect(page.locator("#test-dit-status")).to_have_text("Released")
+    expect(page.locator("#test-dah-status")).to_have_text("Released")
+    page.locator("#close-paddle-test").click()
+
+    page.locator("#wpm").fill("10")
+    page.locator("#wpm").press("Tab")
+    # Reproduce sustained dit, overlap dah, and release dah while dit remains.
+    # The old frontend repeat filter drops the second key and fails this test.
+    def overlap(buffer_id, dit_id=None, dah_id=None):
+        control_edge("Left",True)
+        expect(page.locator(buffer_id)).to_have_text(re.compile(r"^··+"))
+        control_edge("Right",True,True)
+        if dit_id:
+            expect(page.locator(dit_id)).to_have_class(re.compile(r"pressed"))
+            expect(page.locator(dah_id)).to_have_class(re.compile(r"pressed"))
+        expect(page.locator(buffer_id)).to_contain_text("−·−",timeout=3000)
+        control_edge("Right",False)
+        expect(page.locator(buffer_id)).to_have_text(re.compile(r"−··+$"),timeout=3000)
+        control_edge("Left",False)
+
+    for method in ["iambic_a","iambic_b"]:
+        page.locator("#keying-mode").select_option(method)
+        page.locator("#open-free-send").click()
+        expect(page.locator("#free-dit")).to_be_enabled()
+        page.locator("#free-auto").uncheck()
+        overlap("#free-buffer","#free-dit","#free-dah")
+        page.locator("#free-clear").click()
+        # Check the A/B tail on a quick squeeze released before the next element.
+        control_edge("Left",True)
+        control_edge("Right",True,True)
+        control_edge("Right",False)
+        control_edge("Left",False)
+        page.keyboard.press("Space")
+        expect(page.locator("#free-decoded")).to_have_text("E" if method=="iambic_a" else "A")
+        page.locator("#close-free-send").click()
+
+    page.locator("#keying-mode").select_option("iambic_a")
+    # The same physical input tracker must route repeat-flagged overlaps in
+    # graded lesson and game contexts, not only in free send.
+    for lesson_mode in ["send","follow"]:
+        start(lesson_mode)
+        overlap("#morse-buffer","#dit-paddle","#dah-paddle")
+        stop()
+    page.locator("#open-game").click()
+    page.locator("#game-start").click()
+    expect(page.locator("#game-dit")).to_be_enabled()
+    overlap("#game-buffer","#game-dit","#game-dah")
+    page.locator("#close-game").click()
+    page.locator("#wpm").fill("20")
+    page.locator("#wpm").press("Tab")
 
     # Receive remains immediate; a deliberate long break must not count.
     assert page.locator("#rounds option").all_text_contents()==["25","50","75","100","150"]
@@ -315,5 +395,5 @@ with sync_playwright() as p:
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, mobile layout.")
+    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, mobile layout.")
     browser.close()

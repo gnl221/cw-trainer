@@ -67,3 +67,16 @@ main{max-width:1440px;margin:0 auto;padding:26px clamp(16px,4vw,48px) 45px}.head
 .free-transcript{min-height:90px;max-height:145px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--field);border:1px solid var(--border);border-radius:9px;padding:13px;color:var(--text);font:600 20px/1.6 ui-monospace,monospace}
 .free-transcript.empty{color:var(--muted);font:13px/1.5 system-ui,sans-serif}
 @media(max-width:720px){.free-send-dialog{padding:14px}.free-send-dialog h2{font-size:21px}.free-send-dialog .panel-header button{font-size:11px}.free-send-dialog .panel-header{align-items:flex-start}.free-send-dialog .free-transcript-heading{flex-wrap:wrap;align-items:center}.free-send-dialog .text-btn{font-size:11px}}
+
+.keyer-test-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.paddle-test-dialog{max-width:660px;width:calc(100% - 28px);max-height:calc(100dvh - 28px);overflow:auto}
+.paddle-test-dialog h2{font-size:23px}.paddle-test-dialog .panel-header p{font-size:12px;margin:4px 0 0}
+.paddle-test-state{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 20px}
+.paddle-test-indicator{background:var(--field);border:1px solid var(--border);border-radius:9px;padding:12px;display:flex;flex-direction:column;gap:4px}
+.paddle-test-indicator strong{font:600 15px ui-monospace,monospace;overflow-wrap:anywhere}.paddle-test-indicator span{color:var(--muted)}
+.paddle-test-indicator.held{background:#1e3c36;border-color:var(--green)}.paddle-test-indicator.held span,.paddle-test-indicator.held strong{color:var(--green)}
+.key-event-log{overflow:auto;max-height:300px;min-height:120px;background:var(--field);border:1px solid var(--border);border-radius:8px}
+.key-event-log table{width:100%;border-collapse:collapse;font-size:12px;text-align:left;white-space:nowrap}
+.key-event-log th,.key-event-log td{padding:9px 10px;border-bottom:1px solid var(--border)}.key-event-log th{position:sticky;top:0;background:var(--panel);color:var(--muted)}
+.key-event-log tr.key-event-down td:first-child{color:var(--green);font-weight:650}
+@media(max-width:720px){.keyer-test-actions button{font-size:11px;padding:8px 6px}.paddle-test-dialog{padding:14px}.paddle-test-dialog .panel-header{align-items:flex-start}.key-event-log td,.key-event-log th{padding:7px 8px;font-size:11px}}

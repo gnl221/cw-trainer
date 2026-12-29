@@ -3,6 +3,34 @@
  * squeeze memory instead of becoming two unconditional queued taps.
  */
 (function(root) {
+  // Modifier keys share a logical key name ("Control"), but their physical
+  // codes and locations differ. Never use the native repeat flag as proof
+  // that a physical paddle is already held.
+  function physicalKeyCode(event){
+    const base={Control:"Control",Shift:"Shift",Alt:"Alt",AltGraph:"Alt",Meta:"Meta"}[event.key];
+    if(base&&(event.location===1||event.location===2))return base+(event.location===1?"Left":"Right");
+    return event.code||"Unidentified";
+  }
+
+  class PhysicalKeyboard {
+    constructor(){this.held=new Set();this.transitions=new WeakMap();}
+    observe(event,down){
+      const code=physicalKeyCode(event);
+      const wasHeld=this.held.has(code);
+      if(code!=="Unidentified"){
+        if(down)this.held.add(code);else this.held.delete(code);
+      }
+      const transition={code,down,fresh:down&&!wasHeld&&code!=="Unidentified"};
+      this.transitions.set(event,transition);
+      return transition;
+    }
+    get(event){
+      // The window capture listener normally observes this event first.
+      return this.transitions.get(event)||{code:physicalKeyCode(event),fresh:false};
+    }
+    clear(){this.held.clear();}
+  }
+
   class PaddleKeyer {
     constructor({unitMs, onElement, onIdle, mode=()=>"iambic_a",
       onKeyDown=()=>{}, onKeyUp=()=>{}, now=()=>root.performance.now(),
@@ -79,6 +107,6 @@
       this.suspend();this.memory.length=0;this.last="-";
     }
   }
-  root.PaddleKeyer=PaddleKeyer;
-  if(typeof module!=="undefined")module.exports={PaddleKeyer};
+  root.PaddleKeyer=PaddleKeyer;root.PhysicalKeyboard=PhysicalKeyboard;root.physicalKeyCode=physicalKeyCode;
+  if(typeof module!=="undefined")module.exports={PaddleKeyer,PhysicalKeyboard,physicalKeyCode};
 })(typeof window!=="undefined"?window:globalThis);

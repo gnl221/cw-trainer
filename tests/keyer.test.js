@@ -137,3 +137,52 @@ test("straight key cancellation, pause, reset do not decode incomplete marks",()
   }
   assert.deepEqual(r.emitted,[]);assert.deepEqual(r.edges,["down","up","down","up","down","up"]);
 });
+
+const {PhysicalKeyboard,physicalKeyCode}=require("../static/keyer.js");
+function keyEvent(code,location=0,repeat=false,key="Control"){
+  return {code,location,repeat,key};
+}
+test("a second physical Ctrl contact is fresh even when native repeat is true",()=>{
+  const input=new PhysicalKeyboard();
+  const left=keyEvent("ControlLeft",1),right=keyEvent("ControlRight",2,true);
+  assert.deepEqual(input.observe(left,true),{code:"ControlLeft",down:true,fresh:true});
+  assert.deepEqual(input.observe(right,true),{code:"ControlRight",down:true,fresh:true});
+  assert.equal(input.held.size,2);
+  assert.equal(input.observe(keyEvent("ControlLeft",1,true),true).fresh,false);
+  assert.equal(input.observe(keyEvent("ControlRight",2,false),true).fresh,false);
+  input.observe(right,false);
+  assert.deepEqual([...input.held],["ControlLeft"]);
+  assert.equal(input.observe(right,true).fresh,true);
+  input.observe(left,false);input.observe(right,false);
+  assert.equal(input.held.size,0);
+});
+test("use modifier location to recover distinct physical codes",()=>{
+  assert.equal(physicalKeyCode(keyEvent("Control",2,true)),"ControlRight");
+  assert.equal(physicalKeyCode(keyEvent("ControlLeft",2,true)),"ControlRight");
+  assert.equal(physicalKeyCode(keyEvent("Unidentified",1)),"ControlLeft");
+  assert.equal(physicalKeyCode(keyEvent("BracketLeft",0,false,"[")),"BracketLeft");
+  assert.equal(physicalKeyCode(keyEvent("ShiftRight",2,false,"Shift")),"ShiftRight");
+});
+test("physical held-state survives logical keyer reset, but clears on window blur",()=>{
+  const input=new PhysicalKeyboard(),r=rig(),event=keyEvent("ControlLeft",1);
+  const down=()=>{if(input.observe(event,true).fresh)r.k.press(".");};
+  down();r.k.reset();down();assert.equal(r.emitted.length,1);
+  input.observe(event,false);down();assert.equal(r.emitted.length,2);
+  input.clear();r.k.reset();down();assert.equal(r.emitted.length,3);
+});
+test("held dit then repeat-flagged opposite press alternates, then returns to dit",()=>{
+  const input=new PhysicalKeyboard();
+  for(const mode of ["iambic_a","iambic_b"]){
+    const r=rig(mode);
+    const edge=(event,down)=>{
+      const {code,fresh}=input.observe(event,down),symbol=code==="ControlLeft"?".":"-";
+      if(down&&fresh)r.k.press(symbol);else if(!down)r.k.release(symbol);
+    };
+    const dit=keyEvent("ControlLeft",1),dah=keyEvent("ControlRight",2,true);
+    edge(dit,true);r.next();
+    edge(dah,true);r.next();r.next();r.next();
+    edge(dah,false);r.next();r.next();
+    edge(dit,false);r.next();
+    assert.equal(r.emitted.map(x=>x[0]).join(""),"..-.-..");
+  }
+});

@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.4.0 alpha** — Iambic A, Iambic B, straight key and free-send decoder.
+**v0.4.1 alpha** — independent physical paddle tracking and an input diagnostic, including overlapping Ctrl keys.
 
 ## Features
 
@@ -220,6 +220,22 @@ The incomplete mark is discarded if you pause or lose focus while holding it.
 A character can be submitted only after the straight key is released. Send,
 Follow and Morse Invaders all support the three methods. Previous historical
 sessions without a stored keying method are treated as Iambic A for comparisons.
+
+### Troubleshooting overlapping paddle input
+
+Select **Test paddles** in Keyer settings. Hold dit, press dah without
+releasing dit, then release each separately. Both indicators should show
+Pressed during the squeeze. The last 16 browser events show physical code,
+location, native repeat flag and mapped input. A newly pressed physical
+key is accepted even when the browser marks its event as a repeat; duplicate
+down events for an already held physical key are ignored. Modifier location
+distinguishes left and right Ctrl when the reported code is ambiguous.
+
+The diagnostic is local to your browser and does not store events or count as
+practice. If the browser never reports the second closure, try ordinary
+non-modifier bindings (for example brackets), and check the keyboard/HID
+firmware, operating system and browser. CW Trainer cannot recover key events
+that never reach the page.
 
 ## Free send
 
