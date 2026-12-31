@@ -16,6 +16,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator, model_validator
+import bot
 
 BASE = Path(__file__).parent
 DB_PATH = Path(os.environ.get("CW_DB", str(BASE / "data" / "trainer.sqlite3")))
@@ -136,6 +137,10 @@ def init_db():
         CREATE TABLE IF NOT EXISTS profiles (
           id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE COLLATE NOCASE,
           settings TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS bot_presets (
+          id TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+          name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
+          api_key TEXT NOT NULL DEFAULT '');
         CREATE TABLE IF NOT EXISTS progress (
           profile_id INTEGER NOT NULL REFERENCES profiles(id),
           mode TEXT NOT NULL, lesson INTEGER NOT NULL DEFAULT 1,
@@ -311,7 +316,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.6.0")
+app = FastAPI(title="CW Trainer", version="0.7.0")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -331,7 +336,12 @@ def health():
 @app.get("/api/course")
 def course():
     return {"order": ORDER, "max_lesson": MAX_LESSON, "window": WINDOW,
-            "morse": MORSE, "categories": CATEGORIES, "pass_threshold": PASS}
+            "morse": MORSE, "categories": CATEGORIES, "pass_threshold": PASS,
+            "reference_extra": {":":"---...", ";":"-.-.-.", "'":".----.", '"':".-..-.",
+                                "(":"-.--.", ")":"-.--.-", "!":"-.-.--", "&":".-...",
+                                "_":"..--.-", "$":"...-..-"},
+            "prosigns": {"AR":".-.-.", "BT":"-...-", "SK":"...-.-", "AS":".-...",
+                         "KN":"-.--.", "HH":"........", "SOS":"...---..."}}
 
 
 @app.get("/api/profiles")
@@ -451,3 +461,66 @@ def answer(pid: int, sid: str, body: AnswerRequest):
                 "next": None if done else questions[len(answers)],
                 "session_stats": summarize_answers(answers),
                 "profile": profile_data(con, pid) if done else None}
+
+
+def public_preset(row):
+    return {key: row[key] for key in ("id", "name", "base_url", "model")} | {"has_key": bool(row["api_key"])}
+
+
+def require_preset(con, pid, preset_id):
+    require_profile(con, pid)
+    row = con.execute("SELECT * FROM bot_presets WHERE profile_id=? AND id=?", (pid, preset_id)).fetchone()
+    if row is None:
+        raise HTTPException(404, "Model connection not found")
+    return row
+
+
+@app.get("/api/profiles/{pid}/bot-presets")
+def list_bot_presets(pid: int):
+    with db() as con:
+        require_profile(con, pid)
+        return [public_preset(row) for row in con.execute(
+            "SELECT * FROM bot_presets WHERE profile_id=? ORDER BY name COLLATE NOCASE, id", (pid,))]
+
+
+@app.post("/api/profiles/{pid}/bot-presets")
+def add_bot_preset(pid: int, body: bot.BotPreset):
+    bot.endpoint(body.base_url)
+    with db() as con:
+        con.execute("BEGIN IMMEDIATE")
+        require_profile(con, pid)
+        if con.execute("SELECT COUNT(*) FROM bot_presets WHERE profile_id=?", (pid,)).fetchone()[0] >= 10:
+            raise HTTPException(422, "Maximum 10 model connections per profile")
+        ident = uuid4().hex
+        con.execute("INSERT INTO bot_presets VALUES(?,?,?,?,?,?)",
+                    (ident,pid,body.name,body.base_url,body.model,body.api_key or ""))
+        return public_preset(require_preset(con,pid,ident))
+
+
+@app.put("/api/profiles/{pid}/bot-presets/{preset_id}")
+def update_bot_preset(pid: int, preset_id: str, body: bot.BotPreset):
+    bot.endpoint(body.base_url)
+    with db() as con:
+        previous = require_preset(con,pid,preset_id)
+        # A saved credential cannot silently be forwarded to a changed URL.
+        key = body.api_key if body.api_key is not None else (
+            previous["api_key"] if previous["base_url"] == body.base_url else "")
+        con.execute("UPDATE bot_presets SET name=?,base_url=?,model=?,api_key=? WHERE id=? AND profile_id=?",
+                    (body.name,body.base_url,body.model,key,preset_id,pid))
+        return public_preset(require_preset(con,pid,preset_id))
+
+
+@app.delete("/api/profiles/{pid}/bot-presets/{preset_id}")
+def delete_bot_preset(pid: int, preset_id: str):
+    with db() as con:
+        require_preset(con,pid,preset_id)
+        con.execute("DELETE FROM bot_presets WHERE id=? AND profile_id=?", (preset_id,pid))
+        return {"deleted": True}
+
+
+@app.post("/api/profiles/{pid}/bot-presets/{preset_id}/turn")
+def bot_turn(pid: int, preset_id: str, body: bot.BotTurn):
+    with db() as con:
+        preset = dict(require_preset(con,pid,preset_id))
+    # Network generation must not hold a SQLite lock.
+    return {"text": bot.complete(preset,body,MORSE)}

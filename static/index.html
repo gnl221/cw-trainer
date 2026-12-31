@@ -4,18 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.6.0">
-<script src="/static/keyer.js?v=0.6.0" defer></script>
-<script src="/static/timing.js?v=0.6.0" defer></script>
-<script src="/static/trainer.js?v=0.6.0" defer></script>
-<script src="/static/invaders.js?v=0.6.0" defer></script>
-<script src="/static/victory.js?v=0.6.0" defer></script>
-<script src="/static/game-ui.js?v=0.6.0" defer></script>
-<script src="/static/free-send.js?v=0.6.0" defer></script>
-<script src="/static/paddle-test.js?v=0.6.0" defer></script>
-<script src="/static/river.js?v=0.6.0" defer></script>
-<script src="/static/maze.js?v=0.6.0" defer></script>
-<script src="/static/adventure-ui.js?v=0.6.0" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.7.0">
+<script src="/static/keyer.js?v=0.7.0" defer></script>
+<script src="/static/timing.js?v=0.7.0" defer></script>
+<script src="/static/trainer.js?v=0.7.0" defer></script>
+<script src="/static/invaders.js?v=0.7.0" defer></script>
+<script src="/static/victory.js?v=0.7.0" defer></script>
+<script src="/static/game-ui.js?v=0.7.0" defer></script>
+<script src="/static/free-send.js?v=0.7.0" defer></script>
+<script src="/static/paddle-test.js?v=0.7.0" defer></script>
+<script src="/static/river.js?v=0.7.0" defer></script>
+<script src="/static/maze.js?v=0.7.0" defer></script>
+<script src="/static/adventure-ui.js?v=0.7.0" defer></script>
+<script src="/static/conversation.js?v=0.7.0" defer></script>
+<script src="/static/practice-bot.js?v=0.7.0" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -31,7 +33,7 @@
     <div class="muted">No password required · Designed for your local network</div>
   </section>
   <div id="dashboard" hidden>
-    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="heading-actions"><button id="open-free-send" class="secondary">Free send</button><div class="pill" id="connection"><span></span> Connected</div></div></div>
+    <div class="heading"><div><h2 id="greeting">Welcome back</h2><p id="heading-detail">Choose a mode and build your CW skills.</p></div><div class="heading-actions"><button id="open-free-send" class="secondary">Free send</button><button id="open-reference" class="secondary">Morse reference</button><button id="open-bot" class="secondary">Practice bot</button><div class="pill" id="connection"><span></span> Connected</div></div></div>
     <div class="mode-tabs" role="group" aria-label="Training mode">
       <button data-mode="receive" class="mode active" aria-pressed="true"><span class="mode-symbol">◖ ))</span><span><b>Receive</b><small>Hear → type</small></span><span class="mode-num" id="receive-level">01</span></button>
       <button data-mode="send" class="mode" aria-pressed="false"><span class="mode-symbol">·—</span><span><b>Send</b><small>See → key</small></span><span class="mode-num" id="send-level">01</span></button>
@@ -106,7 +108,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.6.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.7.0 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -183,6 +185,56 @@
     </div>
     <p id="victory-hint" class="hint">No submit needed.</p>
   </div>
+</dialog>
+<dialog id="morse-reference-dialog" class="reference-dialog">
+  <div class="panel-header"><div><h2>Morse reference</h2><p class="muted">International Morse alphabet, numbers, punctuation and common prosigns.</p></div><button id="close-reference" class="secondary">Close</button></div>
+  <div id="reference-grid"></div>
+  <p class="hint">Prosigns are sent as one continuous pattern, without letter spacing. Extra punctuation and prosigns are reference entries, not graded lesson characters.</p>
+</dialog>
+<dialog id="bot-dialog" class="bot-dialog">
+  <div class="panel-header"><div><h2>Practice bot</h2><p class="muted" id="bot-profile"></p></div><button id="close-bot" class="secondary">Back to training</button></div>
+  <div class="bot-settings">
+    <label>Mode<select id="bot-mode"><option value="qso">Simulated QSO</option><option value="ragchew">Ragchew</option></select></label>
+    <label>Model connection<select id="bot-preset"></select></label>
+    <button id="bot-new" class="secondary">New connection</button>
+  </div>
+  <details id="bot-connection"><summary>Connection settings</summary>
+    <div class="bot-connection-fields">
+      <label>Name<input id="bot-name" maxlength="60" placeholder="Ollama local"></label>
+      <label>Model base URL<input id="bot-url" maxlength="500" placeholder="http://192.168.1.20:11434/v1"></label>
+      <label>Model<input id="bot-model" maxlength="120" placeholder="Your installed model"></label>
+      <label>API key (optional)<input id="bot-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Leave blank to keep saved key"></label>
+    </div>
+    <label class="bot-check"><input type="checkbox" id="bot-remove-key"> Clear saved key on save</label>
+    <div class="bot-actions"><button id="bot-save" class="primary">Save connection</button><button id="bot-test" class="secondary">Test connection</button><button id="bot-delete" class="secondary danger">Delete</button></div>
+    <p class="hint">Up to 10 saved connections per profile. Keys stay server-side; this LAN app has no profile authentication. Do not expose it publicly.</p>
+    <p id="bot-connection-status" role="status" class="muted"></p>
+  </details>
+  <div class="bot-options">
+    <label>Character gap (dits)<input id="bot-char-gap" type="number" min="2" max="20" step=".5" value="3"></label>
+    <label>Word gap (dits)<input id="bot-word-gap" type="number" min="4" max="50" step="1" value="7"></label>
+    <label>Automatic turn after (seconds)<input id="bot-turn-gap" type="number" min="2" max="60" value="4"></label>
+    <label class="bot-check"><input id="bot-auto-turn" type="checkbox"> Auto-send completed message</label>
+    <label class="bot-check" id="bot-copy-label"><input id="bot-copy" type="checkbox"> Key back each QSO transmission (copy practice)</label>
+    <label class="bot-check"><input id="bot-show" type="checkbox" checked> Show decoded conversation</label>
+  </div>
+  <div class="bot-actions bot-session"><button id="bot-start" class="primary">Start session</button><button id="bot-stop" class="secondary danger" disabled>Stop session</button><button id="bot-download" class="secondary" disabled>Download log (.txt)</button><button id="bot-json" class="secondary" disabled>Timing log (.json)</button></div>
+  <div id="bot-status" role="status" class="game-status">Select or create a model connection.</div>
+  <div id="bot-conversation" class="bot-transcript" role="log"></div>
+  <div id="bot-hidden" hidden class="bot-hidden">Decoded text is hidden. Your session log still records it.</div>
+  <section class="bot-input">
+    <div class="bot-draft" id="bot-draft" aria-live="polite">—</div>
+    <div class="morse-buffer" id="bot-buffer">—</div>
+    <div class="paddles"><button id="bot-dit" class="paddle" disabled><strong id="bot-dit-symbol">·</strong><span id="bot-dit-label">Left Ctrl</span></button><button id="bot-dah" class="paddle" disabled><strong>−</strong><span id="bot-dah-label">Right Ctrl</span></button></div>
+    <div class="bot-actions">
+      <button id="bot-space" class="secondary" disabled>Word space (Space)</button>
+      <button id="bot-clear" class="secondary" disabled>Clear draft (Backspace)</button>
+      <button id="bot-send" class="primary" disabled>Send turn (Enter)</button>
+      <button id="bot-replay" class="secondary" disabled>Replay last transmission</button>
+      <button id="bot-retry" class="secondary" hidden>Retry model</button>
+    </div>
+    <p class="hint" id="bot-help">Characters and words are decoded by pauses. Enter sends the entire message, or enable auto-send. Use the same paddle settings as training.</p>
+  </section>
 </dialog>
 </body>
 </html>

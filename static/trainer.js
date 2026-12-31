@@ -221,7 +221,7 @@ function setControls(active){
   for(const id of configFields)$(id).disabled=active;
   $("gap-ms").disabled=active||!$("auto-submit").checked; $("auto-speed").disabled=active||$("adaptive").checked;
   for(const el of document.querySelectorAll(".mode"))el.disabled=active;
-  $("test-paddles").disabled=active; $("open-game").disabled=active; $("open-river").disabled=active; $("open-maze").disabled=active; $("open-free-send").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
+  $("test-paddles").disabled=active; $("open-game").disabled=active; $("open-river").disabled=active; $("open-maze").disabled=active; $("open-free-send").disabled=active; $("open-reference").disabled=active; $("open-bot").disabled=active; $("profile-select").disabled=active;$("new-profile").disabled=active;$("profile-stats").disabled=active||!profile;
 }
 function setStage(stage){
   phase=stage;

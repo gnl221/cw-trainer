@@ -275,5 +275,75 @@ class TrainerTests(unittest.TestCase):
         r=self.client.post(f"/api/profiles/{other['id']}/sessions/{s['id']}/answer",json={"index":0,"answer":"M"})
         self.assertEqual(r.status_code,404)
 
+    def test_bot_presets_are_profile_scoped_and_keys_write_only(self):
+        root=f"/api/profiles/{self.pid}/bot-presets"
+        data={"name":"Ollama","base_url":"http://192.168.1.20:11434/v1","model":"test-model","api_key":"my-test-secret"}
+        a=self.client.post(root,json=data)
+        self.assertEqual(a.status_code,200,a.text)
+        saved=a.json();self.assertTrue(saved["has_key"]);self.assertNotIn("api_key",saved)
+        b=self.client.post(root,json={**data,"name":"Second","api_key":None}).json()
+        self.assertNotEqual(saved["id"],b["id"])
+        self.assertEqual(len(self.client.get(root).json()),2)
+        self.assertNotIn("my-test-secret",self.client.get(root).text)
+        self.assertNotIn("my-test-secret",self.client.get(f"/api/profiles/{self.pid}").text)
+        other=self.client.post("/api/profiles",json={"name":"bot other profile"}).json()["id"]
+        self.assertEqual(self.client.get(f"/api/profiles/{other}/bot-presets").json(),[])
+        self.assertEqual(self.client.post(f"/api/profiles/{other}/bot-presets/{saved['id']}/turn",json={"mode":"test"}).status_code,404)
+        self.assertEqual(self.client.delete(f"/api/profiles/{other}/bot-presets/{saved['id']}").status_code,404)
+        url=root+"/"+saved["id"]
+        self.assertTrue(self.client.put(url,json={**data,"api_key":None,"model":"updated"}).json()["has_key"])
+        self.assertFalse(self.client.put(url,json={**data,"api_key":None,"base_url":"http://192.168.1.21:11434/v1"}).json()["has_key"])
+        self.assertTrue(self.client.delete(url).json()["deleted"])
+        self.assertEqual(len(self.client.get(root).json()),1)
+
+    def test_bot_endpoint_policy(self):
+        import bot
+        from fastapi import HTTPException
+        from unittest.mock import patch
+        with patch.dict(os.environ,{"CW_BOT_ALLOWED_HOSTS":""}):
+            self.assertEqual(bot.endpoint("http://192.168.4.2:11434"),"http://192.168.4.2:11434/v1/chat/completions")
+            for url in ["http://169.254.169.254/v1","https://example.com/v1","file:///tmp/test","http://user:secret@127.0.0.1/v1","http://127.0.0.1/admin","http://127.0.0.1/v1?secret=x","http://127.0.0.1:99999/v1"]:
+                with self.assertRaises(HTTPException):bot.endpoint(url)
+        with patch.dict(os.environ,{"CW_BOT_ALLOWED_HOSTS":"ollama"}):
+            self.assertEqual(bot.endpoint("http://ollama:11434/v1"),"http://ollama:11434/v1/chat/completions")
+
+    def test_bot_real_http_completion_and_sanitization(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        calls=[]
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.path,self.headers.get("Authorization"),body))
+                self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers()
+                self.wfile.write(json.dumps({"choices":[{"message":{"content":"<think>private reasoning</think> Hello, Greg! 73"}}]}).encode())
+            def log_message(self,*args):pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            root=f"/api/profiles/{self.pid}/bot-presets"
+            r=self.client.post(root,json={"name":"Test","base_url":f"http://127.0.0.1:{server.server_port}/v1","model":"local","api_key":"dummy-key"})
+            url=root+"/"+r.json()["id"]+"/turn"
+            for mode in ["qso","ragchew","test"]:
+                result=self.client.post(url,json={"mode":mode,"messages":[]})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(result.json()["text"],"HELLO, GREG 73")
+            for path,auth,body in calls:
+                self.assertEqual(path,"/v1/chat/completions");self.assertEqual(auth,"Bearer dummy-key")
+                self.assertEqual(body["model"],"local");self.assertFalse(body["stream"])
+            self.assertIn("simulated",calls[0][2]["messages"][0]["content"])
+            self.assertEqual(self.client.post(url,json={"mode":"ragchew","messages":[{"role":"assistant","content":"E"}]}).status_code,422)
+            from unittest.mock import patch
+            with patch.dict(os.environ,{"CW_BOT_ENABLED":"0"}):
+                self.assertEqual(self.client.post(url,json={"mode":"test"}).status_code,403)
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_reference_does_not_change_training_pool(self):
+        data=self.client.get("/api/course").json()
+        self.assertEqual(len(data["morse"]),44)
+        self.assertEqual(data["prosigns"]["SK"],"...-.-")
+        self.assertEqual(data["reference_extra"]["("],"-.--.")
+
 if __name__ == "__main__":
     unittest.main()

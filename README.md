@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.6.0 alpha** — hands-free victories, progressive game difficulty, backward river jumps and a maze snake.
+**v0.7.0 alpha** — Morse reference and local-LLM practice bot.
 
 ## Features
 
@@ -335,6 +335,97 @@ disable the confetti animation.
 All games use the saved keying mode, bindings, WPM, sidetone, manual/auto
 submission, and pause on loss of focus. Game results are temporary and do
 not alter lesson progress or statistics.
+
+## Morse reference
+
+Open **Morse reference** beside Free send. The chart contains all 44 trainer
+characters, additional common punctuation and common joined prosigns. Reference
+extras do not change the Koch lesson order or the graded practice pool.
+
+## Practice bot (local LLM)
+
+Open **Practice bot** and save a model connection. Each profile can store up to
+10 named connections, each with a separate model, base URL and optional API key.
+The trainer sends requests from the Docker server using the OpenAI-compatible
+`/v1/chat/completions` API. No model is bundled; run one on your own machine.
+
+For example, with Ollama running on a LAN computer at `192.168.1.20`:
+
+| Field | Example |
+|---|---|
+| Name | Ollama local |
+| Model base URL | `http://192.168.1.20:11434/v1` |
+| Model | Exact installed tag from `ollama list` |
+| API key | Empty for local Ollama |
+
+To install a lightweight example model on the LLM host, if it is available
+in your Ollama installation:
+
+```bash
+ollama pull qwen2.5:3b
+ollama list
+# Start Ollama listening on the LAN (if not already configured/running):
+OLLAMA_HOST=0.0.0.0:11434 ollama serve
+```
+
+If Ollama already runs as a systemd service, set its OLLAMA_HOST environment
+in a service override rather than starting a second instance. Restrict its
+port to your trusted LAN/firewall. Verify from the Docker host (substitute the
+actual address and tag):
+
+```bash
+curl http://192.168.1.20:11434/v1/chat/completions \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen2.5:3b","messages":[{"role":"user","content":"Say TEST OK"}],"stream":false}'
+```
+
+Use LAN IP rather than localhost when the LLM runs outside the trainer container.
+Other OpenAI-compatible local model servers can use the same connection fields.
+The Test connection button sends a short real completion. Save changes first.
+
+**Trusted LAN only:** profiles are not authenticated. Keys are write-only through
+the API/list UI but stored unencrypted in the persistent SQLite database. Any
+LAN user who can select a profile can use its saved model connection. Keys are
+not included in logs or profile data. Changing a URL clears the old key unless
+you supply a new one. Do not expose this application to the internet without
+proper authentication, authorization, TLS and endpoint restrictions. The bot
+allows loopback and private LAN IP addresses by default, refuses redirects and
+environment proxies, and does not permit link-local metadata addresses. To
+allow a trusted Docker service name or other model host explicitly, set
+`CW_BOT_ALLOWED_HOSTS=ollama,host.docker.internal` in the trainer container.
+Set `CW_BOT_ENABLED=0` to disable model requests.
+
+### Session modes
+
+- **Simulated QSO:** the model produces successive short fictional radio
+  transmissions continuously, with a two-second pause between transmissions.
+  Enable copy practice to key back each transmission instead of automatically
+  advancing. The log compares the sent and decoded text using edit distance.
+- **Ragchew:** the model opens with a short greeting, then listens to your
+  decoded CW messages and answers in short plain-language or amateur-radio
+  phrases. No real radio transmission occurs. The model cannot know your
+  intended text, so ragchew is not automatically graded.
+
+Start and stop whenever you want. The selected WPM, sidetone and paddle mode
+apply to both transmit and receive. Playback uses standard 1-, 3- and 7-dit
+silence intervals. For sending, character and word gaps default to 3 and 7
+dit units (independently adjustable). Space inserts a word boundary; Enter
+sends your entire turn. Auto-send can submit after an adjustable longer silence.
+Backspace clears the draft. The bot accepts both iambic modes and straight key.
+The display checkbox hides decoded text for ear-only practice without
+removing it from the log.
+
+After stopping, download a human-readable text log and/or a structured JSON
+timing log. The JSON contains each transmitted or decoded message, pattern
+boundaries, invalid decodes, element durations and gaps relative to session
+start, copy results, and unsent draft. Paddle timings are generated keyer
+durations and straight-key timings are browser-measured press durations,
+not physical RF measurements. Logs stay in browser memory until downloaded;
+the latest completed log per profile remains available in that tab until a
+new session replaces it or the page reloads. The model sees only a bounded
+recent context; the log retains the whole session. Stop cancels local playback
+and ignores pending model results, although the model server may finish an
+already-started request. Bot sessions do not affect lesson statistics.
 
 ## Tests
 

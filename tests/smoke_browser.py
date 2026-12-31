@@ -2,6 +2,7 @@
 from playwright.sync_api import sync_playwright, expect
 import os
 import re
+import json
 from uuid import uuid4
 
 ROOT = os.getenv("CW_TEST_URL", "http://127.0.0.1:8765")
@@ -514,6 +515,95 @@ with sync_playwright() as p:
     expect(page.locator(".maze-cell.snake")).not_to_have_attribute("data-cell","0",timeout=7000)
     page.locator("#close-adventure").click()
     assert page.request.get(ROOT+"/api/profiles/"+pid).json()["stats"]==stats_before_games
+    # Reference chart includes every existing lesson character and extra prosigns.
+    page.locator("#open-reference").click()
+    expect(page.locator("#morse-reference-dialog")).to_be_visible()
+    expect(page.locator(".reference-cell")).to_have_count(61)
+    page.locator("#close-reference").click()
+
+    # The server connection store is real; stub only LLM replies for deterministic
+    # timing and to avoid requiring a GPU/model in CI.
+    page.locator("#open-bot").click()
+    expect(page.locator("#bot-dialog")).to_be_visible()
+    expect(page.locator("#bot-name")).to_be_enabled()
+    page.locator("#bot-name").fill("Browser model")
+    page.locator("#bot-url").fill("http://192.168.1.20:11434/v1")
+    page.locator("#bot-model").fill("mock-cw")
+    page.locator("#bot-key").fill("test-key-not-real")
+    page.locator("#bot-save").click()
+    expect(page.locator("#bot-connection-status")).to_have_text("Connection saved.")
+    expect(page.locator("#bot-key")).to_have_value("")
+    assert "test-key-not-real" not in page.request.get(ROOT+"/api/profiles/"+pid+"/bot-presets").text()
+    requests=[]
+    def model_reply(route):
+        body=route.request.post_data_json
+        requests.append(body)
+        route.fulfill(status=200,json={"text":"E T" if body["mode"]!="test" else "TEST OK"})
+    page.route("**/bot-presets/*/turn",model_reply)
+    page.locator("#bot-test").click()
+    expect(page.locator("#bot-connection-status")).to_contain_text("Connected")
+    page.locator("#bot-mode").select_option("ragchew")
+    page.locator("#bot-char-gap").fill("4")
+    page.locator("#bot-word-gap").fill("20")
+    page.locator("#bot-start").click()
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
+    tap(".","BracketLeft","BracketRight")
+    expect(page.locator("#bot-draft")).to_have_text("E")
+    tap("-","BracketLeft","BracketRight")
+    expect(page.locator("#bot-draft")).to_have_text("ET")
+    # Require an actual long silence, not an explicit space.
+    page.wait_for_function("document.getElementById('bot-draft').textContent==='ET '")
+    tap(".","BracketLeft","BracketRight")
+    expect(page.locator("#bot-draft")).to_have_text("ET E")
+    page.locator("#bot-show").uncheck()
+    expect(page.locator("#bot-conversation")).not_to_be_visible()
+    expect(page.locator("#bot-draft")).to_have_text("Decoded draft hidden")
+    page.keyboard.press("Enter")
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
+    assert requests[-1]["messages"][-1]["content"]=="ET E",requests[-1]
+    page.locator("#bot-stop").click()
+    expect(page.locator("#bot-json")).to_be_enabled()
+    with page.expect_download() as info:page.locator("#bot-json").click()
+    log=json.loads(info.value.path().read_text())
+    assert [e["type"] for e in log["entries"]]==["bot","user","bot"],log
+    user=log["entries"][1];assert user["text"]=="ET E" and len(user["marks"])==3,user
+    assert any(e["type"]=="word" for e in user["events"])
+    assert "test-key-not-real" not in json.dumps(log)
+    with page.expect_download() as info:page.locator("#bot-download").click()
+    assert "ET E" in info.value.path().read_text()
+    page.locator("#bot-show").check()
+    expect(page.locator(".bot-message.user")).to_contain_text("ET E")
+
+    # Copy practice records the original, actual and objective copy match.
+    page.locator("#bot-mode").select_option("qso")
+    page.locator("#bot-copy").check()
+    page.locator("#bot-start").click()
+    expect(page.locator("#bot-status")).to_contain_text("Key the transmission",timeout=8000)
+    tap(".","BracketLeft","BracketRight")
+    page.keyboard.press("Space")
+    expect(page.locator("#bot-draft")).to_have_text("E")
+    tap("-","BracketLeft","BracketRight")
+    page.keyboard.press("Enter")
+    expect(page.locator(".bot-message.copy")).to_contain_text("100% copy match")
+    expect(page.locator("#bot-status")).to_contain_text("Key the transmission",timeout=8000)
+    page.locator("#bot-stop").click()
+    with page.expect_download() as info:page.locator("#bot-json").click()
+    log=json.loads(info.value.path().read_text())
+    copy=next(e for e in log["entries"] if e["type"]=="copy")
+    assert copy["text"]==copy["expected"]=="E T" and copy["score"]["accuracy"]==100
+
+    # Receive-only mode repeats automatically until the stop button.
+    page.locator("#bot-copy").uncheck()
+    count=len(requests)
+    page.locator("#bot-start").click()
+    expect(page.locator("#bot-status")).to_contain_text("Between transmissions",timeout=8000)
+    page.wait_for_timeout(2500)
+    assert len(requests)>=count+2,requests
+    page.locator("#bot-stop").click()
+    expect(page.locator("#bot-download")).to_be_enabled()
+    page.locator("#close-bot").click()
+    page.unroute("**/bot-presets/*/turn",model_reply)
+    assert page.request.get(ROOT+"/api/profiles/"+pid).json()["stats"]==stats_before_games
     page.set_viewport_size({"width":390,"height":844})
     page.locator("#open-game").click()
     expect(page.locator("#game-dialog")).to_be_visible()
@@ -527,8 +617,15 @@ with sync_playwright() as p:
         expect(page.locator("#adventure-dialog")).to_be_visible()
         assert page.evaluate("document.getElementById('adventure-dialog').scrollWidth <= document.getElementById('adventure-dialog').clientWidth")
         page.locator("#close-adventure").click()
+    page.locator("#open-reference").click()
+    assert page.evaluate("document.getElementById('morse-reference-dialog').scrollWidth <= document.getElementById('morse-reference-dialog').clientWidth")
+    page.locator("#close-reference").click()
+    page.locator("#open-bot").click()
+    expect(page.locator("#bot-start")).to_be_enabled()
+    assert page.evaluate("document.getElementById('bot-dialog').scrollWidth <= document.getElementById('bot-dialog').clientWidth")
+    page.locator("#close-bot").click()
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, paddle victory continuation/cancel, river backward and finish bank, maze rewind/size progression/snake, mobile layout.")
+    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, paddle victory continuation/cancel, river backward and finish bank, maze rewind/size progression/snake, Morse reference, bot presets, ragchew timed words, hidden decode, log exports, QSO copy and continuous receive, mobile layout.")
     browser.close()

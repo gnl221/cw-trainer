@@ -135,3 +135,25 @@ main{max-width:1440px;margin:0 auto;padding:26px clamp(16px,4vw,48px) 45px}.head
 .maze-field{grid-template-rows:repeat(var(--maze-size,7),minmax(0,1fr))}
 .game-hud{grid-template-columns:repeat(auto-fit,minmax(75px,1fr))}
 @media(max-width:720px){.game-hud{grid-template-columns:repeat(3,minmax(0,1fr))}.game-enemy{max-width:90%}.victory-dialog{padding:20px}}
+
+/* Reference and model conversation workspace */
+.heading-actions{flex-wrap:wrap;justify-content:flex-end}
+.reference-dialog,.bot-dialog{width:calc(100% - 28px);max-width:870px;max-height:calc(100dvh - 28px);overflow:auto}
+.reference-section{margin-top:17px}.reference-section h3{margin:0 0 8px}
+.reference-cells{display:grid;grid-template-columns:repeat(auto-fit,minmax(116px,1fr));gap:6px}
+.reference-cell{display:flex;align-items:center;justify-content:space-between;gap:7px;background:var(--field);border:1px solid var(--border);border-radius:7px;padding:8px 10px}
+.reference-cell strong{color:var(--accent);font:700 18px ui-monospace,monospace}.reference-cell span{font:700 16px ui-monospace,monospace;color:var(--text);white-space:nowrap}
+.bot-settings,.bot-options,.bot-connection-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(174px,1fr));gap:10px;margin:12px 0}
+.bot-settings label,.bot-options label,.bot-connection-fields label{display:flex;flex-direction:column;gap:5px}
+.bot-settings button{align-self:end}.bot-dialog input:not([type=checkbox]),.bot-dialog select{width:100%;min-width:0}
+.bot-dialog details{padding:12px;background:var(--field);border:1px solid var(--border);border-radius:8px}
+.bot-dialog summary{cursor:pointer;color:var(--accent);font-weight:650}.bot-dialog .bot-check{display:flex;flex-direction:row;align-items:center;gap:7px}
+.bot-actions{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}.bot-actions button{font-size:12px}
+.bot-transcript,.bot-hidden{height:clamp(150px,27vh,300px);overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--field);padding:12px;display:flex;flex-direction:column;gap:9px}
+.bot-transcript[hidden],.bot-hidden[hidden]{display:none}.bot-hidden{align-items:center;justify-content:center;color:var(--muted);text-align:center}
+.bot-message{max-width:85%;padding:8px 11px;border-radius:8px;border:1px solid var(--border);background:var(--panel);align-self:flex-start;overflow-wrap:anywhere;white-space:pre-wrap}
+.bot-message.user,.bot-message.copy,.bot-message.draft{align-self:flex-end;background:#203948;border-color:#3a7187;color:#e4f7ff}
+.bot-message.error{color:var(--red)}.bot-message small{display:block;margin-bottom:4px;font-weight:600;color:var(--muted)}
+.bot-message div{font-family:ui-monospace,monospace;line-height:1.55}.bot-input{margin-top:10px}.bot-draft{min-height:36px;white-space:pre-wrap;overflow-wrap:anywhere;font-family:ui-monospace,monospace;background:var(--field);padding:8px;border:1px solid var(--border);border-radius:6px}
+.bot-input .paddles{max-width:480px;margin:0 auto}
+@media(max-width:720px){.reference-dialog,.bot-dialog{padding:14px}.reference-cells{grid-template-columns:repeat(2,minmax(0,1fr))}.reference-cell{padding:6px}.reference-cell span{font-size:13px}.bot-settings,.bot-options,.bot-connection-fields{grid-template-columns:repeat(2,minmax(0,1fr))}.bot-dialog .panel-header{align-items:flex-start}.bot-session button{flex:1 1 120px}.heading-actions button{white-space:nowrap}}
