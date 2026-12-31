@@ -140,7 +140,8 @@ def init_db():
         CREATE TABLE IF NOT EXISTS bot_presets (
           id TEXT PRIMARY KEY, profile_id INTEGER NOT NULL REFERENCES profiles(id),
           name TEXT NOT NULL, base_url TEXT NOT NULL, model TEXT NOT NULL,
-          api_key TEXT NOT NULL DEFAULT '');
+          api_key TEXT NOT NULL DEFAULT '',
+          api_type TEXT NOT NULL DEFAULT 'auto', token_budget INTEGER NOT NULL DEFAULT 1024);
         CREATE TABLE IF NOT EXISTS progress (
           profile_id INTEGER NOT NULL REFERENCES profiles(id),
           mode TEXT NOT NULL, lesson INTEGER NOT NULL DEFAULT 1,
@@ -157,6 +158,12 @@ def init_db():
           mode TEXT NOT NULL, after_rowid INTEGER NOT NULL,
           PRIMARY KEY(profile_id, mode));
         """)
+        # Add connection options to old v0.7.0 databases without losing keys.
+        columns = {row["name"] for row in con.execute("PRAGMA table_info(bot_presets)")}
+        if "api_type" not in columns:
+            con.execute("ALTER TABLE bot_presets ADD COLUMN api_type TEXT NOT NULL DEFAULT 'auto'")
+        if "token_budget" not in columns:
+            con.execute("ALTER TABLE bot_presets ADD COLUMN token_budget INTEGER NOT NULL DEFAULT 1024")
 
 
 def require_profile(con, pid):
@@ -316,7 +323,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.7.0")
+app = FastAPI(title="CW Trainer", version="0.7.1")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -464,7 +471,7 @@ def answer(pid: int, sid: str, body: AnswerRequest):
 
 
 def public_preset(row):
-    return {key: row[key] for key in ("id", "name", "base_url", "model")} | {"has_key": bool(row["api_key"])}
+    return {key: row[key] for key in ("id", "name", "base_url", "model", "api_type", "token_budget")} | {"has_key": bool(row["api_key"])}
 
 
 def require_preset(con, pid, preset_id):
@@ -485,28 +492,28 @@ def list_bot_presets(pid: int):
 
 @app.post("/api/profiles/{pid}/bot-presets")
 def add_bot_preset(pid: int, body: bot.BotPreset):
-    bot.endpoint(body.base_url)
+    bot.endpoint(body.base_url,body.api_type)
     with db() as con:
         con.execute("BEGIN IMMEDIATE")
         require_profile(con, pid)
         if con.execute("SELECT COUNT(*) FROM bot_presets WHERE profile_id=?", (pid,)).fetchone()[0] >= 10:
             raise HTTPException(422, "Maximum 10 model connections per profile")
         ident = uuid4().hex
-        con.execute("INSERT INTO bot_presets VALUES(?,?,?,?,?,?)",
-                    (ident,pid,body.name,body.base_url,body.model,body.api_key or ""))
+        con.execute("INSERT INTO bot_presets(id,profile_id,name,base_url,model,api_key,api_type,token_budget) VALUES(?,?,?,?,?,?,?,?)",
+                    (ident,pid,body.name,body.base_url,body.model,body.api_key or "",body.api_type,body.token_budget))
         return public_preset(require_preset(con,pid,ident))
 
 
 @app.put("/api/profiles/{pid}/bot-presets/{preset_id}")
 def update_bot_preset(pid: int, preset_id: str, body: bot.BotPreset):
-    bot.endpoint(body.base_url)
+    bot.endpoint(body.base_url,body.api_type)
     with db() as con:
         previous = require_preset(con,pid,preset_id)
         # A saved credential cannot silently be forwarded to a changed URL.
         key = body.api_key if body.api_key is not None else (
             previous["api_key"] if previous["base_url"] == body.base_url else "")
-        con.execute("UPDATE bot_presets SET name=?,base_url=?,model=?,api_key=? WHERE id=? AND profile_id=?",
-                    (body.name,body.base_url,body.model,key,preset_id,pid))
+        con.execute("UPDATE bot_presets SET name=?,base_url=?,model=?,api_key=?,api_type=?,token_budget=? WHERE id=? AND profile_id=?",
+                    (body.name,body.base_url,body.model,key,body.api_type,body.token_budget,preset_id,pid))
         return public_preset(require_preset(con,pid,preset_id))
 
 

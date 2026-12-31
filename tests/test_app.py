@@ -339,6 +339,88 @@ class TrainerTests(unittest.TestCase):
         finally:
             server.shutdown();server.server_close();thread.join()
 
+    def test_ollama_native_disables_thinking_and_accepts_final_text(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+        calls=[]
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                body=json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                calls.append((self.path,self.headers.get("Authorization"),body))
+                self.send_response(200);self.send_header("Content-Type","application/json");self.end_headers()
+                self.wfile.write(json.dumps({"message":{"content":"TEST OK","thinking":"DO NOT PLAY THIS"},"done":True,"done_reason":"stop","eval_count":4}).encode())
+            def log_message(self,*args):pass
+        server=ThreadingHTTPServer(("127.0.0.1",0),Handler)
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        try:
+            root=f"/api/profiles/{self.pid}/bot-presets"
+            data={"name":"Qwen","base_url":f"http://127.0.0.1:{server.server_port}/v1","model":"qwen3.5:4b","api_type":"ollama","token_budget":1024,"api_key":"dummy"}
+            r=self.client.post(root,json=data)
+            self.assertEqual(r.status_code,200,r.text)
+            self.assertEqual(r.json()["api_type"],"ollama")
+            self.assertEqual(r.json()["token_budget"],1024)
+            url=root+"/"+r.json()["id"]+"/turn"
+            for mode in ["test","qso","ragchew"]:
+                result=self.client.post(url,json={"mode":mode,"messages":[]})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(result.json(),{"text":"TEST OK"})
+            for path,auth,body in calls:
+                self.assertEqual(path,"/api/chat");self.assertEqual(auth,"Bearer dummy")
+                self.assertIs(body["think"],False);self.assertFalse(body["stream"])
+                self.assertEqual(body["options"]["num_predict"],1024)
+                self.assertEqual(body["model"],"qwen3.5:4b")
+            self.assertEqual(self.client.post(root,json={**data,"token_budget":128}).status_code,422)
+        finally:
+            server.shutdown();server.server_close();thread.join()
+
+    def test_reasoning_only_retries_with_more_tokens_and_never_plays_reasoning(self):
+        from unittest.mock import patch
+        from fastapi import HTTPException
+        import bot
+        preset={"base_url":"http://127.0.0.1:1234/v1","model":"thinking-model","api_key":"","api_type":"openai","token_budget":1024}
+        empty={"choices":[{"message":{"content":"","reasoning_content":"DO NOT PLAY"},"finish_reason":"length"}],"usage":{"completion_tokens":1024}}
+        valid={"choices":[{"message":{"content":"TEST OK","reasoning_content":"DO NOT PLAY"},"finish_reason":"stop"}],"usage":{"completion_tokens":10}}
+        with patch("bot.fetch_completion",side_effect=[empty,valid]) as fetch:
+            self.assertEqual(bot.complete(preset,bot.BotTurn(mode="test"),MORSE),"TEST OK")
+            self.assertEqual([c.args[1]["max_tokens"] for c in fetch.call_args_list],[1024,2048])
+            self.assertNotIn("think",fetch.call_args.args[1])
+        with patch("bot.fetch_completion",return_value=empty) as fetch:
+            with self.assertRaises(HTTPException) as err:
+                bot.complete(preset,bot.BotTurn(mode="test"),MORSE)
+            self.assertIn("thinking without a final answer",err.exception.detail)
+            self.assertIn("token limit",err.exception.detail)
+            self.assertNotIn("DO NOT PLAY",err.exception.detail)
+            self.assertEqual(fetch.call_count,2)
+        native={"message":{"thinking":"DO NOT PLAY","content":None},"done_reason":"length","eval_count":1024}
+        with patch("bot.fetch_completion",side_effect=[native,{"message":{"content":"OK"},"done_reason":"stop"}]) as fetch:
+            self.assertEqual(bot.complete({**preset,"api_type":"ollama"},bot.BotTurn(mode="test"),MORSE),"OK")
+            self.assertEqual([c.args[1]["options"]["num_predict"] for c in fetch.call_args_list],[1024,2048])
+        self.assertEqual(bot.clean_reply("internal thought</think> TEST OK",MORSE),"TEST OK")
+        self.assertEqual(bot.clean_reply([{"type":"reasoning","text":"DO NOT PLAY"},{"type":"text","text":"TEST OK"}],MORSE),"TEST OK")
+        with self.assertRaises(bot.NoFinalReply):
+            bot.clean_reply("<think>never finished",MORSE)
+        with self.assertRaises(bot.NoFinalReply):
+            bot.clean_reply("<think>finished but no answer</think>",MORSE)
+
+    def test_bot_auto_api_and_legacy_preset_migration(self):
+        import bot
+        import app as trainer
+        from unittest.mock import patch
+        self.assertEqual(bot.endpoint("http://10.0.1.20:11434/v1","auto"),"http://10.0.1.20:11434/api/chat")
+        self.assertEqual(bot.endpoint("http://10.0.1.20:11434/v1","openai"),"http://10.0.1.20:11434/v1/chat/completions")
+        self.assertEqual(bot.endpoint("http://10.0.1.20:8081/api/chat","auto"),"http://10.0.1.20:8081/api/chat")
+        with tempfile.TemporaryDirectory() as tmp, patch.object(trainer,"DB_PATH",Path(tmp)/"old.sqlite3"):
+            with trainer.db() as con:
+                con.execute("CREATE TABLE profiles(id INTEGER PRIMARY KEY,name TEXT UNIQUE,settings TEXT NOT NULL)")
+                con.execute("INSERT INTO profiles VALUES(1,'Greg','{}')")
+                con.execute("CREATE TABLE bot_presets(id TEXT PRIMARY KEY,profile_id INTEGER NOT NULL REFERENCES profiles(id),name TEXT NOT NULL,base_url TEXT NOT NULL,model TEXT NOT NULL,api_key TEXT NOT NULL DEFAULT '')")
+                con.execute("INSERT INTO bot_presets VALUES('old',1,'Ollama','http://10.0.1.20:11434/v1','qwen3.5:4b','saved-key')")
+            trainer.init_db();trainer.init_db()
+            with trainer.db() as con:
+                record=dict(con.execute("SELECT * FROM bot_presets WHERE id='old'").fetchone())
+                self.assertEqual(record["api_type"],"auto");self.assertEqual(record["token_budget"],1024)
+                self.assertEqual(record["api_key"],"saved-key")
+
     def test_reference_does_not_change_training_pool(self):
         data=self.client.get("/api/course").json()
         self.assertEqual(len(data["morse"]),44)

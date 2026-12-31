@@ -35,7 +35,7 @@
   function setState(value,message){state=value;if(message)status(message);controls();}
   function controls(){
     const running=active(), sending=keying(), preset=Boolean(selected), locked=running||busyPreset;
-    for(const id of ["bot-mode","bot-preset","bot-new","bot-name","bot-url","bot-model","bot-key","bot-remove-key","bot-save","bot-char-gap","bot-word-gap","bot-turn-gap","bot-auto-turn","bot-copy"])$(id).disabled=locked;
+    for(const id of ["bot-mode","bot-preset","bot-new","bot-name","bot-url","bot-model","bot-api-type","bot-token-budget","bot-key","bot-remove-key","bot-save","bot-char-gap","bot-word-gap","bot-turn-gap","bot-auto-turn","bot-copy"])$(id).disabled=locked;
     $("bot-test").disabled=locked||!preset;$("bot-delete").disabled=locked||!preset;
     $("bot-start").disabled=locked||!preset;$("bot-stop").disabled=!running;
     $("bot-download").disabled=$("bot-json").disabled=running||!completed.has(pid);
@@ -47,7 +47,7 @@
     selected=presets.find(p=>p.id===id)||null;
     $("bot-preset").value=selected?.id||"";
     $("bot-name").value=selected?.name||"";$("bot-url").value=selected?.base_url||"";
-    $("bot-model").value=selected?.model||"";$("bot-key").value="";$("bot-remove-key").checked=false;
+    $("bot-model").value=selected?.model||"";$("bot-api-type").value=selected?.api_type||"auto";$("bot-token-budget").value=selected?.token_budget||1024;$("bot-key").value="";$("bot-remove-key").checked=false;
     $("bot-key").placeholder=selected?.has_key?"Saved key · leave blank to retain":"Optional API key";
     controls();
   }
@@ -71,6 +71,7 @@
   $("bot-save").addEventListener("click",()=>presetAction(async()=>{
     const key=$("bot-key").value;
     const body={name:$("bot-name").value,base_url:$("bot-url").value,model:$("bot-model").value,
+      api_type:$("bot-api-type").value,token_budget:Number($("bot-token-budget").value),
       api_key:$("bot-remove-key").checked?"":(key||null)};
     const saved=await post(path()+(selected?"/"+selected.id:""),body,selected?"PUT":"POST");
     await refreshPresets(saved.id);$("bot-key").value="";$("bot-connection").open=true;

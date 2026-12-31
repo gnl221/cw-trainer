@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.7.0">
-<script src="/static/keyer.js?v=0.7.0" defer></script>
-<script src="/static/timing.js?v=0.7.0" defer></script>
-<script src="/static/trainer.js?v=0.7.0" defer></script>
-<script src="/static/invaders.js?v=0.7.0" defer></script>
-<script src="/static/victory.js?v=0.7.0" defer></script>
-<script src="/static/game-ui.js?v=0.7.0" defer></script>
-<script src="/static/free-send.js?v=0.7.0" defer></script>
-<script src="/static/paddle-test.js?v=0.7.0" defer></script>
-<script src="/static/river.js?v=0.7.0" defer></script>
-<script src="/static/maze.js?v=0.7.0" defer></script>
-<script src="/static/adventure-ui.js?v=0.7.0" defer></script>
-<script src="/static/conversation.js?v=0.7.0" defer></script>
-<script src="/static/practice-bot.js?v=0.7.0" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.7.1">
+<script src="/static/keyer.js?v=0.7.1" defer></script>
+<script src="/static/timing.js?v=0.7.1" defer></script>
+<script src="/static/trainer.js?v=0.7.1" defer></script>
+<script src="/static/invaders.js?v=0.7.1" defer></script>
+<script src="/static/victory.js?v=0.7.1" defer></script>
+<script src="/static/game-ui.js?v=0.7.1" defer></script>
+<script src="/static/free-send.js?v=0.7.1" defer></script>
+<script src="/static/paddle-test.js?v=0.7.1" defer></script>
+<script src="/static/river.js?v=0.7.1" defer></script>
+<script src="/static/maze.js?v=0.7.1" defer></script>
+<script src="/static/adventure-ui.js?v=0.7.1" defer></script>
+<script src="/static/conversation.js?v=0.7.1" defer></script>
+<script src="/static/practice-bot.js?v=0.7.1" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -108,7 +108,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.7.0 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.7.1 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -201,13 +201,15 @@
   <details id="bot-connection"><summary>Connection settings</summary>
     <div class="bot-connection-fields">
       <label>Name<input id="bot-name" maxlength="60" placeholder="Ollama local"></label>
+      <label>API type<select id="bot-api-type"><option value="auto" selected>Auto (Ollama on port 11434)</option><option value="ollama">Ollama native (no thinking)</option><option value="openai">OpenAI-compatible</option></select></label>
       <label>Model base URL<input id="bot-url" maxlength="500" placeholder="http://192.168.1.20:11434/v1"></label>
       <label>Model<input id="bot-model" maxlength="120" placeholder="Your installed model"></label>
+      <label>Generation token budget<input id="bot-token-budget" type="number" min="256" max="4096" step="256" value="1024"></label>
       <label>API key (optional)<input id="bot-key" type="password" autocomplete="new-password" maxlength="4096" placeholder="Leave blank to keep saved key"></label>
     </div>
     <label class="bot-check"><input type="checkbox" id="bot-remove-key"> Clear saved key on save</label>
     <div class="bot-actions"><button id="bot-save" class="primary">Save connection</button><button id="bot-test" class="secondary">Test connection</button><button id="bot-delete" class="secondary danger">Delete</button></div>
-    <p class="hint">Up to 10 saved connections per profile. Keys stay server-side; this LAN app has no profile authentication. Do not expose it publicly.</p>
+    <p class="hint">Ollama native requests thinking off. The token budget includes reasoning; transmitted text stays short. Up to 10 saved connections per profile. Keys stay server-side; this LAN app has no profile authentication. Do not expose it publicly.</p>
     <p id="bot-connection-status" role="status" class="muted"></p>
   </details>
   <div class="bot-options">

@@ -16,6 +16,8 @@ class BotPreset(BaseModel):
     name: str = Field(min_length=1, max_length=60)
     base_url: str = Field(min_length=1, max_length=500)
     model: str = Field(min_length=1, max_length=120)
+    api_type: Literal["auto", "ollama", "openai"] = "auto"
+    token_budget: int = Field(default=1024, ge=256, le=4096)
     # None retains a saved key on update; empty string explicitly clears it.
     api_key: str | None = Field(default=None, max_length=4096)
 
@@ -41,7 +43,7 @@ class BotTurn(BaseModel):
     mode: Literal["qso", "ragchew", "test"]
     messages: list[BotMessage] = Field(default_factory=list, max_length=20)
 
-def endpoint(base_url: str) -> str:
+def endpoint(base_url: str, api_type: str = "openai") -> str:
     """Default: loopback and private LAN IP literals only. Admin can allow hosts."""
     if any(c.isspace() or ord(c)<32 for c in base_url) or "\\" in base_url:
         raise HTTPException(422, "Invalid model URL")
@@ -64,6 +66,14 @@ def endpoint(base_url: str) -> str:
     if not local and host.lower() not in allow:
         raise HTTPException(422, "Use a private LAN IP or configure CW_BOT_ALLOWED_HOSTS for this hostname")
     path = u.path.rstrip("/")
+    if api_type == "auto":
+        api_type = "ollama" if port == 11434 or path in ("/api", "/api/chat") else "openai"
+    if api_type == "ollama":
+        if path not in ("", "/v1", "/v1/chat/completions", "/api", "/api/chat"):
+            raise HTTPException(422, "Use an Ollama host URL or /api/chat")
+        return f"{u.scheme}://{u.netloc}/api/chat"
+    if api_type != "openai":
+        raise HTTPException(422, "Invalid model API type")
     if not path:
         path = "/v1"
     if path == "/v1":
@@ -93,26 +103,88 @@ RAG_PROMPT = (
     "No markdown, explanation, role label, reasoning or emoji. Output only the transmitted words."
 )
 
+class NoFinalReply(Exception):
+    """Model transport succeeded, but no playable answer was returned."""
+    def __init__(self, reason, *, thinking=False):
+        super().__init__(reason)
+        self.thinking = thinking
+
+
 def clean_reply(raw, morse):
+    # Some compatible servers wrap actual text in typed content blocks.
+    # Only explicit final text blocks are accepted, not thinking blocks.
+    if isinstance(raw, list):
+        raw = " ".join(block["text"] for block in raw
+                       if isinstance(block, dict) and block.get("type") in ("text", "output_text")
+                       and isinstance(block.get("text"), str))
     if not isinstance(raw, str):
-        raise HTTPException(502, "Model did not return text")
-    raw = re.sub(r"<think>.*?</think>", "", raw, flags=re.S|re.I)
-    if "<think>" in raw.lower():
-        raise HTTPException(502, "Model returned unfinished reasoning; try a non-reasoning model")
+        raise NoFinalReply("No final text")
+    saw_thinking = bool(re.search(r"</?think(?:\s|>)", raw, flags=re.I))
+    raw = re.sub(r"<think(?:\s[^>]*)?>.*?</think\s*>", "", raw, flags=re.S|re.I)
+    if re.search(r"<think(?:\s|>)", raw, flags=re.I):
+        raise NoFinalReply("Unfinished thinking", thinking=True)
+    # A few templates emit a closing tag but omit the opening tag.
+    if re.search(r"</think\s*>", raw, flags=re.I):
+        raw = re.split(r"</think\s*>", raw, flags=re.I)[-1]
     raw = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().upper()
     raw = re.sub(r"(^|\n)\s*(ASSISTANT|BOT|OPERATOR)\s*:\s*", " ", raw)
     cleaned = " ".join("".join(c if c in morse else " " for c in raw).split())
     if len(cleaned) > 140:
         cleaned = cleaned[:140].rsplit(" ", 1)[0] or cleaned[:140]
     if not cleaned:
-        raise HTTPException(502, "Model returned no usable Morse text")
+        raise NoFinalReply("No usable Morse text", thinking=saw_thinking)
     return cleaned
+
+
+def fetch_completion(url, payload, headers):
+    try:
+        data = json.dumps(payload).encode()
+        # No environment proxies or redirects; credentials only go to configured URL.
+        with build_opener(ProxyHandler({}),NoRedirect()).open(Request(url,data=data,headers=headers),timeout=90) as res:
+            raw=res.read(262145)
+            if len(raw)>262144:
+                raise HTTPException(502,"Model response exceeds size limit")
+            result=json.loads(raw)
+        if not isinstance(result, dict):
+            raise ValueError("Invalid response")
+        return result
+    except HTTPError as exc:
+        raise HTTPException(502, f"Model server returned HTTP {exc.code}. Check URL, API type, model and API key.") from None
+    except (URLError, TimeoutError, OSError):
+        raise HTTPException(502, "Cannot reach model server or request timed out. Check its address and listen port.") from None
+    except (ValueError, TypeError):
+        raise HTTPException(502, "Server did not return a compatible chat completion") from None
+
+
+def read_completion(result, native):
+    try:
+        if native:
+            message = result["message"]
+            finish = result.get("done_reason")
+            count = result.get("eval_count")
+        else:
+            choice = result["choices"][0]
+            message = choice["message"]
+            finish = choice.get("finish_reason")
+            usage = result.get("usage") or {}
+            count = usage.get("completion_tokens")
+        if not isinstance(message, dict):
+            raise TypeError("Invalid message")
+        thinking = any(bool(message.get(field)) for field in
+                       ("thinking","reasoning_content","reasoning","reasoning_details"))
+        return message.get("content"), thinking, finish, count
+    except (KeyError, IndexError, TypeError, AttributeError):
+        raise HTTPException(502, "Server did not return a compatible chat completion. Check API type.") from None
+
 
 def complete(preset, body: BotTurn, morse):
     if os.getenv("CW_BOT_ENABLED", "1") == "0":
         raise HTTPException(403, "Practice bot disabled by administrator")
-    url = endpoint(preset["base_url"])
+    url = endpoint(preset["base_url"], preset.get("api_type", "auto"))
+    native = url.endswith("/api/chat")
     system = QSO_PROMPT if body.mode == "qso" else RAG_PROMPT
+    if body.mode == "test":
+        system = "Respond directly with TEST OK. No reasoning, explanation or other text."
     messages = [{"role":"system","content":system}]
     if body.mode == "test":
         messages.append({"role":"user","content":"Say TEST OK only."})
@@ -124,22 +196,36 @@ def complete(preset, body: BotTurn, morse):
             messages.append({"role":"user","content":"Start a friendly short CW ragchew."})
         elif body.messages[-1].role != "user":
             raise HTTPException(422, "A ragchew turn must end with your message")
-    data=json.dumps({"model":preset["model"],"messages":messages,"stream":False,
-                     "max_tokens":128,"temperature":0.65}).encode()
     headers={"Content-Type":"application/json","Accept":"application/json"}
     if preset["api_key"]:
         headers["Authorization"]="Bearer "+preset["api_key"]
-    try:
-        # No environment proxies or redirects; credentials only go to configured URL.
-        with build_opener(ProxyHandler({}),NoRedirect()).open(Request(url,data=data,headers=headers),timeout=90) as res:
-            raw=res.read(262145)
-            if len(raw)>262144:
-                raise HTTPException(502,"Model response exceeds size limit")
-            result=json.loads(raw)
-        return clean_reply(result["choices"][0]["message"]["content"],morse)
-    except HTTPError as exc:
-        raise HTTPException(502, f"Model server returned HTTP {exc.code}. Check URL, model and API key.") from None
-    except (URLError, TimeoutError, OSError):
-        raise HTTPException(502, "Cannot reach model server or request timed out. Check its address and listen port.") from None
-    except (ValueError, KeyError, IndexError, TypeError):
-        raise HTTPException(502, "Server did not return a compatible chat completion") from None
+    budget = preset.get("token_budget", 1024)
+    # A final reply can be much shorter than its generation budget; the latter
+    # includes reasoning tokens. Give one bounded retry for truncated thinking.
+    for attempt in range(2):
+        payload = {"model":preset["model"],"messages":messages,"stream":False}
+        if native:
+            payload.update({"think":False,"options":{"num_predict":budget,"temperature":0.65}})
+        else:
+            payload.update({"max_tokens":budget,"temperature":0.65})
+        result = fetch_completion(url,payload,headers)
+        content, thinking, finish, count = read_completion(result,native)
+        try:
+            return clean_reply(content,morse)
+        except NoFinalReply as exc:
+            thinking = thinking or exc.thinking
+            exhausted = finish in ("length","max_tokens") or (isinstance(count,int) and count>=budget)
+            if attempt==0 and (thinking or exhausted) and budget<4096:
+                budget=min(4096,budget*2)
+                continue
+            details = []
+            if thinking:
+                details.append("the model returned thinking without a final answer")
+            if exhausted:
+                details.append("generation reached its token limit")
+            if isinstance(count,int) and count>=0:
+                details.append(f"{count} generated tokens")
+            detail = " ("+"; ".join(details)+")" if details else ""
+            tip = (" Try increasing the generation token budget or a non-thinking model."
+                   if native else " For Ollama select Ollama native API; otherwise increase the generation token budget or use a non-thinking model.")
+            raise HTTPException(502,"Model returned no usable Morse text"+detail+"."+tip) from None

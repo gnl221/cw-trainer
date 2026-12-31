@@ -529,10 +529,14 @@ with sync_playwright() as p:
     page.locator("#bot-name").fill("Browser model")
     page.locator("#bot-url").fill("http://192.168.1.20:11434/v1")
     page.locator("#bot-model").fill("mock-cw")
+    page.locator("#bot-api-type").select_option("ollama")
+    page.locator("#bot-token-budget").fill("2048")
     page.locator("#bot-key").fill("test-key-not-real")
     page.locator("#bot-save").click()
     expect(page.locator("#bot-connection-status")).to_have_text("Connection saved.")
     expect(page.locator("#bot-key")).to_have_value("")
+    expect(page.locator("#bot-api-type")).to_have_value("ollama")
+    expect(page.locator("#bot-token-budget")).to_have_value("2048")
     assert "test-key-not-real" not in page.request.get(ROOT+"/api/profiles/"+pid+"/bot-presets").text()
     requests=[]
     def model_reply(route):

@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.7.0 alpha** — Morse reference and local-LLM practice bot.
+**v0.7.1 alpha** — native Ollama support and thinking-model compatibility.
 
 ## Features
 
@@ -346,7 +346,7 @@ extras do not change the Koch lesson order or the graded practice pool.
 
 Open **Practice bot** and save a model connection. Each profile can store up to
 10 named connections, each with a separate model, base URL and optional API key.
-The trainer sends requests from the Docker server using the OpenAI-compatible
+The trainer sends requests from the Docker server using native Ollama `/api/chat` or the OpenAI-compatible
 `/v1/chat/completions` API. No model is bundled; run one on your own machine.
 
 For example, with Ollama running on a LAN computer at `192.168.1.20`:
@@ -354,9 +354,11 @@ For example, with Ollama running on a LAN computer at `192.168.1.20`:
 | Field | Example |
 |---|---|
 | Name | Ollama local |
+| API type | Auto (port 11434) or Ollama native |
 | Model base URL | `http://192.168.1.20:11434/v1` |
 | Model | Exact installed tag from `ollama list` |
 | API key | Empty for local Ollama |
+| Generation token budget | 1024 |
 
 To install a lightweight example model on the LLM host, if it is available
 in your Ollama installation:
@@ -382,6 +384,29 @@ curl http://192.168.1.20:11434/v1/chat/completions \
 Use LAN IP rather than localhost when the LLM runs outside the trainer container.
 Other OpenAI-compatible local model servers can use the same connection fields.
 The Test connection button sends a short real completion. Save changes first.
+
+For thinking-capable models (including Qwen3.5:4b), choose **Ollama native**.
+Auto uses native Ollama when the URL uses port 11434 or an /api/chat path;
+on other ports, explicitly select Ollama native if appropriate. Old URL
+values ending in /v1 or /v1/chat/completions are converted to /api/chat in
+native mode. Select OpenAI-compatible to override Auto if a proxy exposes
+only /v1/chat/completions. Native Ollama requests `think: false` and uses
+`options.num_predict`. The default 1024-token budget allows short final
+replies even when a model needs some reasoning. If a model returns only
+thinking or reaches the token limit without final text, a single retry
+doubles the budget (maximum 4096). Thinking itself is never substituted for
+the final reply. The transmitted text remains capped at 140 characters.
+Existing saved presets get the new defaults automatically.
+
+To diagnose a Qwen3.5:4b connection directly on the model host:
+
+```bash
+curl -s http://localhost:11434/api/chat \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.5:4b","messages":[{"role":"user","content":"Say TEST OK only."}],"think":false,"stream":false,"options":{"num_predict":1024}}' \
+  | jq '{content: .message.content, done_reason, eval_count}'
+```
+
 
 **Trusted LAN only:** profiles are not authenticated. Keys are write-only through
 the API/list UI but stored unencrypted in the persistent SQLite database. Any
