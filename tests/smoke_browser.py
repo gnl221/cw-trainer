@@ -558,9 +558,14 @@ with sync_playwright() as p:
     page.locator("#bot-show").uncheck()
     expect(page.locator("#bot-conversation")).not_to_be_visible()
     expect(page.locator("#bot-draft")).to_have_text("Decoded draft hidden")
-    page.keyboard.press("Enter")
+    try:
+        with page.expect_request(lambda r: "/bot-presets/" in r.url and r.url.endswith("/turn") and r.method=="POST",timeout=8000) as sent:
+            page.keyboard.press("Enter")
+        assert sent.value.post_data_json["messages"][-1]["content"]=="ET E",sent.value.post_data_json
+    except Exception:
+        print("BOT DEBUG",page.locator("#bot-status").inner_text(), page.locator("#bot-buffer").inner_text(), page.locator("#bot-draft").inner_text(), errors, requests)
+        raise
     expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
-    assert requests[-1]["messages"][-1]["content"]=="ET E",requests[-1]
     page.locator("#bot-stop").click()
     expect(page.locator("#bot-json")).to_be_enabled()
     with page.expect_download() as info:page.locator("#bot-json").click()
