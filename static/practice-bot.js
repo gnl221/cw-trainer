@@ -204,7 +204,7 @@
     setState("thinking","Waiting for model…");retryAction=null;
     const controller=new AbortController();abort=controller;
     // Limit only context sent to model, not the downloadable session log.
-    const context=history.slice(config.mode==="qso"?18:19);
+    const context=recentContext(history,config.mode);
     try{
       const response=await api(path()+"/"+config.preset.id+"/turn",{method:"POST",signal:controller.signal,body:JSON.stringify({mode:config.mode,messages:context})});
       if(t!==token||!active())return;

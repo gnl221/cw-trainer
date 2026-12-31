@@ -1,6 +1,6 @@
 const {test}=require("node:test");
 const assert=require("node:assert/strict");
-const {ConversationDecoder,morseSchedule,copyScore}=require("../static/conversation.js");
+const {ConversationDecoder,morseSchedule,copyScore,recentContext}=require("../static/conversation.js");
 const morse={E:".",T:"-",A:".-",M:"--",S:"...",O:"---"};
 test("continuous marks distinguish element, character and word spaces",()=>{
   const d=new ConversationDecoder({morse,wpm:20});
@@ -43,4 +43,11 @@ test("copy comparison matches full text and counts insertions deletions substitu
   assert.deepEqual(copyScore("CQ DE K1ABC","CQ DE K1ABC"),{edit_distance:0,accuracy:100});
   assert.deepEqual(copyScore("ET","E T"),{edit_distance:1,accuracy:67});
   assert.deepEqual(copyScore("ET","EF"),{edit_distance:1,accuracy:50});
+});
+
+test("context contains the latest user turn and complete recent QSO exchanges",()=>{
+  const history=Array.from({length:41},(_,i)=>({role:i%2?"assistant":"user",content:String(i)}));
+  assert.deepEqual(recentContext(history.slice(0,3),"ragchew"),history.slice(0,3));
+  const rag=recentContext(history,"ragchew");assert.equal(rag.length,19);assert.equal(rag[0].role,"user");assert.equal(rag.at(-1).content,"40");
+  const qso=recentContext(history.slice(0,40),"qso");assert.equal(qso.length,18);assert.equal(qso[0].role,"user");assert.equal(qso.at(-1).role,"assistant");
 });

@@ -80,6 +80,7 @@
     const distance=row.at(-1);
     return {edit_distance:distance,accuracy:Math.round(100*(1-distance/Math.max(expected.length,actual.length,1)))};
   }
-  Object.assign(root,{ConversationDecoder,morseSchedule,copyScore});
-  if(typeof module!=="undefined")module.exports={ConversationDecoder,morseSchedule,copyScore};
+  const recentContext=(history,mode)=>history.slice(-(mode==="qso"?18:19));
+  Object.assign(root,{ConversationDecoder,morseSchedule,copyScore,recentContext});
+  if(typeof module!=="undefined")module.exports={ConversationDecoder,morseSchedule,copyScore,recentContext};
 })(typeof window!=="undefined"?window:globalThis);
