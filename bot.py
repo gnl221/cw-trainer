@@ -42,6 +42,7 @@ class BotMessage(BaseModel):
 class BotTurn(BaseModel):
     mode: Literal["qso", "ragchew", "test"]
     messages: list[BotMessage] = Field(default_factory=list, max_length=20)
+    station: int = Field(default=0, ge=0, le=3)
 
 def endpoint(base_url: str, api_type: str = "openai") -> str:
     """Default: loopback and private LAN IP literals only. Admin can allow hosts."""
@@ -86,14 +87,44 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
         return None
 
-QSO_PROMPT = (
-    "You are a simulated amateur radio CW practice generator, not connected to any radio. "
-    "Generate ONE short transmission at a time, alternating two fictional callsigns, "
-    "with realistic CW abbreviations and varied topics, CQ, callsign, RST, name, QTH, rig, WX and 73. "
-    "After a QSO ends start a new fictional QSO. Never include narration, markdown or labels. "
-    "Use plain ASCII CW text, 6 to 18 words, at most 120 characters. "
-    "Use letters, digits, spaces and common punctuation only. Output just the transmission."
+# Simulated identities, never live radio stations. A session uses one persona
+# throughout a QSO, even after older conversation turns leave the context.
+QSO_STATIONS = (
+    ("KJ9RZ", "PAT", "MI"),
+    ("N4QBX", "SAM", "TN"),
+    ("W7LTX", "ALEX", "OR"),
+    ("K2VPM", "JO", "VT"),
 )
+QSO_PROMPT = (
+    "You are ONE simulated amateur radio CW operator. Your call is {call}, "
+    "your name is {name}, your QTH is {qth}. The user is the other station. "
+    "Reply ONLY as your station to their latest actual message. Never write their side. "
+    "Keep your identity fixed. Use familiar CW abbreviations, 3 to 8 words, "
+    "at most 48 characters. Exchange one or two details per turn: RST, NAME, QTH, WX, RIG. "
+    "Examples: UR RST 579 NAME {name} K / QTH {qth} HW CPY? K / R RIG 20W K. "
+    "If copy is garbled send PSE RPT K. Do not repeat CQ or give 73 or SK during the QSO. "
+    "End your transmission with K. Plain ASCII CW text only, no labels or explanation."
+)
+
+
+def qso_closed(body: BotTurn) -> bool:
+    return (body.mode == "qso" and bool(body.messages) and body.messages[-1].role == "user"
+            and bool(re.search(r"(?<![A-Z0-9])(?:73|SK)(?![A-Z0-9])", body.messages[-1].content.upper())))
+
+
+def short_qso_reply(reply):
+    # Remove closing shorthand from active turns, and end at the first handoff.
+    # The server owns the CQ and signoff, not the language model.
+    words = []
+    for word in reply.split():
+        plain = word.strip(".,?=+-/@")
+        if plain in ("K", "KN", "BK", "AR") or re.search(r"(?<![A-Z0-9])(?:73|SK)(?![A-Z0-9])", word):
+            break
+        if len(words) >= 7 or len(" ".join(words + [word, "K"])) > 48:
+            break
+        words.append(word)
+    return " ".join(words + ["K"]) if words else "PSE RPT K"
+
 RAG_PROMPT = (
     "You are a friendly simulated amateur radio operator for Morse-code ragchew practice. "
     "Reply to the user's decoded CW message in simple English or familiar CW abbreviations. "
@@ -110,7 +141,7 @@ class NoFinalReply(Exception):
         self.thinking = thinking
 
 
-def clean_reply(raw, morse):
+def clean_reply(raw, morse, *, single_line=False):
     # Some compatible servers wrap actual text in typed content blocks.
     # Only explicit final text blocks are accepted, not thinking blocks.
     if isinstance(raw, list):
@@ -126,6 +157,8 @@ def clean_reply(raw, morse):
     # A few templates emit a closing tag but omit the opening tag.
     if re.search(r"</think\s*>", raw, flags=re.I):
         raw = re.split(r"</think\s*>", raw, flags=re.I)[-1]
+    if single_line:
+        raw = next((line for line in raw.splitlines() if line.strip()), "")
     raw = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode().upper()
     raw = re.sub(r"(^|\n)\s*(ASSISTANT|BOT|OPERATOR)\s*:\s*", " ", raw)
     cleaned = " ".join("".join(c if c in morse else " " for c in raw).split())
@@ -182,7 +215,16 @@ def complete(preset, body: BotTurn, morse):
         raise HTTPException(403, "Practice bot disabled by administrator")
     url = endpoint(preset["base_url"], preset.get("api_type", "auto"))
     native = url.endswith("/api/chat")
-    system = QSO_PROMPT if body.mode == "qso" else RAG_PROMPT
+    system = RAG_PROMPT
+    if body.mode == "qso":
+        call, name, qth = QSO_STATIONS[body.station]
+        if not body.messages:
+            return f"CQ CQ DE {call} K"
+        if body.messages[-1].role != "user" or not body.messages[-1].content.strip():
+            raise HTTPException(422, "A QSO turn must end with your message")
+        if qso_closed(body):
+            return f"TNX FER QSO 73 DE {call} SK"
+        system = QSO_PROMPT.format(call=call, name=name, qth=qth)
     if body.mode == "test":
         system = "Respond directly with TEST OK. No reasoning, explanation or other text."
     messages = [{"role":"system","content":system}]
@@ -190,9 +232,7 @@ def complete(preset, body: BotTurn, morse):
         messages.append({"role":"user","content":"Say TEST OK only."})
     else:
         messages.extend(m.model_dump() for m in body.messages)
-        if body.mode == "qso":
-            messages.append({"role":"user","content":"Next simulated transmission."})
-        elif not body.messages:
+        if not body.messages:
             messages.append({"role":"user","content":"Start a friendly short CW ragchew."})
         elif body.messages[-1].role != "user":
             raise HTTPException(422, "A ragchew turn must end with your message")
@@ -211,7 +251,8 @@ def complete(preset, body: BotTurn, morse):
         result = fetch_completion(url,payload,headers)
         content, thinking, finish, count = read_completion(result,native)
         try:
-            return clean_reply(content,morse)
+            reply = clean_reply(content,morse,single_line=body.mode == "qso")
+            return short_qso_reply(reply) if body.mode == "qso" else reply
         except NoFinalReply as exc:
             thinking = thinking or exc.thinking
             exhausted = finish in ("length","max_tokens") or (isinstance(count,int) and count>=budget)

@@ -325,9 +325,9 @@ class TrainerTests(unittest.TestCase):
             r=self.client.post(root,json={"name":"Test","base_url":f"http://127.0.0.1:{server.server_port}/v1","model":"local","api_key":"dummy-key"})
             url=root+"/"+r.json()["id"]+"/turn"
             for mode in ["qso","ragchew","test"]:
-                result=self.client.post(url,json={"mode":mode,"messages":[]})
+                result=self.client.post(url,json={"mode":mode,"messages":[{"role":"user","content":"HELLO"}]})
                 self.assertEqual(result.status_code,200,result.text)
-                self.assertEqual(result.json()["text"],"HELLO, GREG 73")
+                self.assertEqual(result.json()["text"],"HELLO, GREG K" if mode=="qso" else "HELLO, GREG 73")
             for path,auth,body in calls:
                 self.assertEqual(path,"/v1/chat/completions");self.assertEqual(auth,"Bearer dummy-key")
                 self.assertEqual(body["model"],"local");self.assertFalse(body["stream"])
@@ -361,9 +361,9 @@ class TrainerTests(unittest.TestCase):
             self.assertEqual(r.json()["token_budget"],1024)
             url=root+"/"+r.json()["id"]+"/turn"
             for mode in ["test","qso","ragchew"]:
-                result=self.client.post(url,json={"mode":mode,"messages":[]})
+                result=self.client.post(url,json={"mode":mode,"messages":[{"role":"user","content":"HELLO"}]})
                 self.assertEqual(result.status_code,200,result.text)
-                self.assertEqual(result.json(),{"text":"TEST OK"})
+                self.assertEqual(result.json(),{"text":"TEST OK K","qso_complete":False} if mode=="qso" else {"text":"TEST OK"})
             for path,auth,body in calls:
                 self.assertEqual(path,"/api/chat");self.assertEqual(auth,"Bearer dummy")
                 self.assertIs(body["think"],False);self.assertFalse(body["stream"])
@@ -372,6 +372,43 @@ class TrainerTests(unittest.TestCase):
             self.assertEqual(self.client.post(root,json={**data,"token_budget":128}).status_code,422)
         finally:
             server.shutdown();server.server_close();thread.join()
+
+    def test_qso_turns_identity_and_closing(self):
+        from unittest.mock import patch
+        import bot
+        root=f"/api/profiles/{self.pid}/bot-presets"
+        saved=self.client.post(root,json={"name":"QSO","base_url":"http://127.0.0.1:11434","model":"local"}).json()
+        url=root+"/"+saved["id"]+"/turn"
+        station=2
+        call,name,qth=bot.QSO_STATIONS[station]
+        body={"mode":"qso","station":station}
+        with patch("bot.fetch_completion") as fetch:
+            opening=self.client.post(url,json=body)
+            self.assertEqual(opening.json(),{"text":f"CQ CQ DE {call} K","qso_complete":False})
+            self.assertEqual(self.client.post(url,json={**body,"messages":[{"role":"assistant","content":opening.json()["text"]}]}).status_code,422)
+            # An actual player turn is required; no synthetic next transmission.
+            history=[{"role":"user","content":"Call CQ as your station."},
+                     {"role":"assistant","content":opening.json()["text"]},
+                     {"role":"user","content":"DE KF8EJM RST 579 K"}]
+            fetch.assert_not_called()
+            fetch.return_value={"message":{"content":"UR RST 559 NAME ALEX 73\nDE OTHER STATION K"}}
+            reply=self.client.post(url,json={**body,"messages":history})
+            self.assertEqual(reply.json(),{"text":"UR RST 559 NAME ALEX K","qso_complete":False})
+            payload=fetch.call_args.args[1]
+            self.assertEqual(payload["messages"][1:],history)
+            for value in (call,name,qth):self.assertIn(value,payload["messages"][0]["content"])
+            self.assertNotIn("Next simulated transmission",str(payload))
+            history.extend([{"role":"assistant","content":reply.json()["text"]},{"role":"user","content":"TNX FER QSO 73 SK"}])
+            end=self.client.post(url,json={**body,"messages":history})
+            self.assertEqual(end.json(),{"text":f"TNX FER QSO 73 DE {call} SK","qso_complete":True})
+            self.assertEqual(fetch.call_count,1)
+        self.assertFalse(bot.qso_closed(bot.BotTurn(mode="qso",messages=[{"role":"user","content":"RST 573 DE K1SK"}])))
+        for message in ("TNX 73", "SK", "73."):
+            self.assertTrue(bot.qso_closed(bot.BotTurn(mode="qso",messages=[{"role":"user","content":message}])))
+        for raw in ("A B C D E F G H I J K", "A VERY LONG MESSAGE ABOUT MANY WORDS AND MORE WORDS", "73 SK", "UR RST 559 K OTHER SIDE"):
+            reply=bot.short_qso_reply(raw)
+            self.assertLessEqual(len(reply),48);self.assertLessEqual(len(reply.split()),8)
+            self.assertTrue(reply.endswith(" K"));self.assertNotIn("73",reply.split())
 
     def test_reasoning_only_retries_with_more_tokens_and_never_plays_reasoning(self):
         from unittest.mock import patch

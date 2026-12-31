@@ -542,7 +542,8 @@ with sync_playwright() as p:
     def model_reply(route):
         body=route.request.post_data_json
         requests.append(body)
-        route.fulfill(status=200,json={"text":"E T" if body["mode"]!="test" else "TEST OK"})
+        closing=body["mode"]=="qso" and bool(body["messages"]) and body["messages"][-1]["content"]=="T"
+        route.fulfill(status=200,json={"text":"E T" if body["mode"]!="test" else "TEST OK","qso_complete":closing})
     page.route("**/bot-presets/*/turn",model_reply)
     page.locator("#bot-test").click()
     expect(page.locator("#bot-connection-status")).to_contain_text("Connected")
@@ -586,6 +587,7 @@ with sync_playwright() as p:
     # Copy practice records the original, actual and objective copy match.
     page.locator("#bot-mode").select_option("qso")
     page.locator("#bot-copy").check()
+    count=len(requests)
     page.locator("#bot-start").click()
     expect(page.locator("#bot-status")).to_contain_text("Key the transmission",timeout=8000)
     tap(".","BracketLeft","BracketRight")
@@ -594,20 +596,44 @@ with sync_playwright() as p:
     tap("-","BracketLeft","BracketRight")
     page.keyboard.press("Enter")
     expect(page.locator(".bot-message.copy")).to_contain_text("100% copy match")
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
+    assert len(requests)==count+1,requests
+    tap(".","BracketLeft","BracketRight")
+    page.keyboard.press("Enter")
     expect(page.locator("#bot-status")).to_contain_text("Key the transmission",timeout=8000)
+    assert requests[-1]["messages"][-1]=={"role":"user","content":"E"},requests
     page.locator("#bot-stop").click()
     with page.expect_download() as info:page.locator("#bot-json").click()
     log=json.loads(info.value.path().read_text())
     copy=next(e for e in log["entries"] if e["type"]=="copy")
     assert copy["text"]==copy["expected"]=="E T" and copy["score"]["accuracy"]==100
 
-    # Receive-only mode repeats automatically until the stop button.
+    # Interactive QSO waits indefinitely; replies come from the actual paddle input.
     page.locator("#bot-copy").uncheck()
     count=len(requests)
     page.locator("#bot-start").click()
-    expect(page.locator("#bot-status")).to_contain_text("Between transmissions",timeout=8000)
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
     page.wait_for_timeout(2500)
-    assert len(requests)>=count+2,requests
+    assert len(requests)==count+1,requests
+    assert page.locator(".bot-message.bot").count()==1
+    page.keyboard.press("Enter")  # Empty turn must not request anything.
+    assert len(requests)==count+1
+    tap(".","BracketLeft","BracketRight")
+    page.keyboard.press("Enter")
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
+    assert requests[-1]["messages"][-1]=={"role":"user","content":"E"},requests
+    assert requests[-1]["station"]==requests[-2]["station"]
+    # Mock a closing response, then confirm no further requests until Next QSO.
+    tap("-","BracketLeft","BracketRight")
+    page.keyboard.press("Enter")
+    expect(page.locator("#bot-status")).to_contain_text("QSO complete",timeout=8000)
+    expect(page.locator("#bot-next-qso")).to_be_visible()
+    count=len(requests)
+    page.wait_for_timeout(2500)
+    assert len(requests)==count
+    page.locator("#bot-next-qso").click()
+    expect(page.locator("#bot-status")).to_contain_text("Key your reply",timeout=8000)
+    assert requests[-1]["messages"]==[] and requests[-1]["station"]!=requests[-2]["station"]
     page.locator("#bot-stop").click()
     expect(page.locator("#bot-download")).to_be_enabled()
     page.locator("#close-bot").click()
@@ -636,5 +662,5 @@ with sync_playwright() as p:
     assert not errors, errors
     page.set_viewport_size({"width":390,"height":844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, paddle victory continuation/cancel, river backward and finish bank, maze rewind/size progression/snake, Morse reference, bot presets, ragchew timed words, hidden decode, log exports, QSO copy and continuous receive, mobile layout.")
+    print("Browser regression passed: physical Ctrl overlap, repeat-flagged second paddle in all keying contexts, paddle diagnostics, receive, multi-element Send, pause retention, Space, rapid Follow, remapping, Enter, timed submit, pause/resume, per-mode timing persistence/reset, new session lengths, adaptive practice, Morse Invaders remapped paddles, pause, ten-hit win, Iambic A/B free send, invalid decode, auto/manual decode, straight key in free send, graded Send and Follow and Invaders, persistence, dock/empty column, paddle victory continuation/cancel, river backward and finish bank, maze rewind/size progression/snake, Morse reference, bot presets, ragchew timed words, hidden decode, log exports, QSO copy-before-reply, interactive turns, closing and next QSO, mobile layout.")
     browser.close()

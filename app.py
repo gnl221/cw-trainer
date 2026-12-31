@@ -323,7 +323,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.7.1")
+app = FastAPI(title="CW Trainer", version="0.7.2")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 
@@ -530,4 +530,7 @@ def bot_turn(pid: int, preset_id: str, body: bot.BotTurn):
     with db() as con:
         preset = dict(require_preset(con,pid,preset_id))
     # Network generation must not hold a SQLite lock.
-    return {"text": bot.complete(preset,body,MORSE)}
+    result = {"text": bot.complete(preset,body,MORSE)}
+    if body.mode == "qso":
+        result["qso_complete"] = bot.qso_closed(body)
+    return result

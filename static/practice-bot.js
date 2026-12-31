@@ -24,7 +24,8 @@
   const dialog=$("bot-dialog"), transcript=$("bot-conversation");
   let pid=null,presets=[],selected=null,busyPreset=false,openToken=0;
   let state="idle",config=null,session=null,decoder=null,origin=0,history=[],token=0,abort=null;
-  let timer=null,turnTimer=null,nextTimer=null,queued=null,lastBot=null,retryAction=null;
+  let timer=null,turnTimer=null,queued=null,lastBot=null,retryAction=null;
+  let copying=false,closing=false,station=0;
   const completed=new Map();
   const now=()=>performance.now()-origin;
   const active=()=>dialog.open&&state!=="idle";
@@ -41,6 +42,8 @@
     $("bot-download").disabled=$("bot-json").disabled=running||!completed.has(pid);
     for(const id of ["bot-dit","bot-dah","bot-space","bot-clear","bot-send"])$(id).disabled=!sending;
     $("bot-replay").disabled=!sending||!lastBot;$("bot-retry").hidden=state!=="error";
+    $("bot-next-qso").hidden=state!=="qso_complete";
+    text("bot-send",copying?"Submit copy (Enter)":"Send turn (Enter)");
     $("bot-copy-label").hidden=$("bot-mode").value!=="qso";
   }
   function showPreset(id){
@@ -130,10 +133,16 @@
     if(action==="word"){decoder.word(now());schedule();return;}
     const captured=decoder.flush(now());
     if(!captured.text){status("Key a message first.");schedule();return;}
-    const isCopy=config.mode==="qso";
+    const isCopy=copying;
     entry(isCopy?"copy":"user",{...captured,...(isCopy?{expected:lastBot.text,score:copyScore(lastBot.text,captured.text)}:{})});
-    if(!isCopy)history.push({role:"user",content:captured.text.replaceAll("�","?").slice(0,1000)});
-    resetDraft();render();generate(token);
+    resetDraft();render();
+    if(isCopy){
+      copying=false;
+      readyToReply();
+    }else{
+      history.push({role:"user",content:captured.text.replaceAll("�","?").slice(0,1000)});
+      generate(token);
+    }
   }
   function request(action){
     if(!keying()||queued||keyer.straightDown)return;
@@ -161,14 +170,14 @@
   }
   function stop(){
     if(!session||state==="idle")return;
-    token++;abort?.abort();abort=null;clearTimeout(nextTimer);nextTimer=null;
+    token++;abort?.abort();abort=null;
     if(decoder&&keyer.busy)decoder.events.push({type:"interrupted_keying",at_ms:Math.round(now()),straight_key_held:keyer.straightDown});
     clearTimers();keyer.reset();unpress();stopAudio();
     if(decoder&&(decoder.text||decoder.pattern||decoder.marks.length||decoder.events.length)){
       entry("draft",{...decoder.flush(now(),"session stopped")});
     }
     session.ended=new Date().toISOString();completed.set(pid,session);
-    session=null;decoder=null;history=[];retryAction=null;lastBot=null;state="idle";
+    session=null;decoder=null;history=[];retryAction=null;lastBot=null;copying=false;closing=false;state="idle";
     status("Session ended. Download your conversation and timing logs.");render();controls();
   }
   async function play(e,t,after){
@@ -191,28 +200,34 @@
       setState("error","Audio failed. Retry or stop.");render();
     }
   }
-  const afterRx=()=>{
-    if(config.mode==="qso"&&!config.copy){
-      setState("waiting","Between transmissions · next QSO transmission in 2 seconds");
-      nextTimer=setTimeout(()=>generate(token),2000);
-    }else{
-      setState("keying",config.mode==="qso"?"TX · Key the transmission you heard":"TX · Key your reply");
-      document.activeElement?.blur();schedule();
+  function readyToReply(){
+    if(closing&&!copying){
+      setState("qso_complete","QSO complete · 73! Start another QSO or stop the session.");
+      return;
     }
-  };
+    setState("keying",copying?"COPY · Key the transmission you heard":"TX · Key your reply");
+    document.activeElement?.blur();schedule();
+  }
+  const afterRx=()=>readyToReply();
+  $("bot-next-qso").addEventListener("click",()=>{
+    if(!active()||state!=="qso_complete")return;
+    station=(station+1+Math.floor(Math.random()*3))%4;
+    history=[];lastBot=null;closing=false;copying=false;resetDraft();generate(token);
+  });
   async function generate(t){
     if(!active()||t!==token)return;
-    setState("thinking","Waiting for model…");retryAction=null;
+    setState("thinking",config.mode==="qso"&&!history.length?"Preparing CQ…":"Waiting for model…");retryAction=null;
     const controller=new AbortController();abort=controller;
     // Limit only context sent to model, not the downloadable session log.
-    const context=recentContext(history,config.mode);
+    const context=recentContext(history);
     try{
-      const response=await api(path()+"/"+config.preset.id+"/turn",{method:"POST",signal:controller.signal,body:JSON.stringify({mode:config.mode,messages:context})});
+      const response=await api(path()+"/"+config.preset.id+"/turn",{method:"POST",signal:controller.signal,body:JSON.stringify({mode:config.mode,messages:context,station})});
       if(t!==token||!active())return;
-      if(config.mode==="qso")history.push({role:"user",content:"Next simulated transmission."});
-      else if(!history.length)history.push({role:"user",content:"Start a friendly short CW ragchew."});
+      if(!history.length)history.push({role:"user",content:config.mode==="qso"?"Call CQ as your station.":"Start a friendly short CW ragchew."});
       history.push({role:"assistant",content:response.text});history=history.slice(-40);
-      lastBot=entry("bot",{text:response.text,played:false});render();
+      closing=config.mode==="qso"&&response.qso_complete===true;
+      copying=config.mode==="qso"&&config.copy;
+      lastBot=entry("bot",{text:response.text,played:false,...(config.mode==="qso"?{qso_complete:closing,station}:{})});render();
       await play(lastBot,t,afterRx);
     }catch(err){
       if(t!==token||!active())return;
@@ -228,7 +243,7 @@
     }
     config={...settingValues(),mode:$("bot-mode").value,copy:$("bot-copy").checked,
       charUnits:char,wordUnits:word,autoTurn:$("bot-auto-turn").checked,turnSeconds:turn,preset:{...selected}};
-    origin=performance.now();const t=++token;history=[];lastBot=null;queued=null;
+    origin=performance.now();const t=++token;history=[];lastBot=null;queued=null;closing=false;copying=false;station=Math.floor(Math.random()*4);
     session={version:1,profile:profile.name,started:new Date().toISOString(),mode:config.mode,copy_practice:config.mode==="qso"&&config.copy,
       connection:config.preset.name,model:config.preset.model,wpm:config.wpm,keying_mode:config.keying_mode,
       character_gap_dits:char,word_gap_dits:word,auto_send:config.autoTurn,message_gap_seconds:turn,entries:[]};

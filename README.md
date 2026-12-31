@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.7.1 alpha** — native Ollama support and thinking-model compatibility.
+**v0.7.2 alpha** — interactive single-station QSO practice with shorter transmissions.
 
 ## Features
 
@@ -395,7 +395,7 @@ only /v1/chat/completions. Native Ollama requests `think: false` and uses
 replies even when a model needs some reasoning. If a model returns only
 thinking or reaches the token limit without final text, a single retry
 doubles the budget (maximum 4096). Thinking itself is never substituted for
-the final reply. The transmitted text remains capped at 140 characters.
+the final reply. Ragchew text remains capped at 140 characters; active QSO replies are capped at eight words and 48 characters.
 Existing saved presets get the new defaults automatically.
 
 To diagnose a Qwen3.5:4b connection directly on the model host:
@@ -422,10 +422,16 @@ Set `CW_BOT_ENABLED=0` to disable model requests.
 
 ### Session modes
 
-- **Simulated QSO:** the model produces successive short fictional radio
-  transmissions continuously, with a two-second pause between transmissions.
-  Enable copy practice to key back each transmission instead of automatically
-  advancing. The log compares the sent and decoded text using edit distance.
+- **Simulated QSO:** the trainer calls CQ as one simulated station. Listen to
+  its short transmission, then key your own reply and submit with Enter (or
+  auto-send). Only your actual replies advance the model conversation. The
+  station retains its callsign, name and QTH, and replies are limited to eight
+  words / 48 characters. The trainer controls the CQ and closing transmissions;
+  send 73 or SK to end the QSO, then select Next QSO to contact a different
+  simulated station without ending your practice log. There are no automatic
+  transmissions while waiting for you. Optional copy practice scores your
+  copy before asking you to key your own reply; copy text is never sent to the
+  model as a conversation turn.
 - **Ragchew:** the model opens with a short greeting, then listens to your
   decoded CW messages and answers in short plain-language or amateur-radio
   phrases. No real radio transmission occurs. The model cannot know your

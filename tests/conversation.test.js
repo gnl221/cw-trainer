@@ -49,5 +49,5 @@ test("context contains the latest user turn and complete recent QSO exchanges",(
   const history=Array.from({length:41},(_,i)=>({role:i%2?"assistant":"user",content:String(i)}));
   assert.deepEqual(recentContext(history.slice(0,3),"ragchew"),history.slice(0,3));
   const rag=recentContext(history,"ragchew");assert.equal(rag.length,19);assert.equal(rag[0].role,"user");assert.equal(rag.at(-1).content,"40");
-  const qso=recentContext(history.slice(0,40),"qso");assert.equal(qso.length,18);assert.equal(qso[0].role,"user");assert.equal(qso.at(-1).role,"assistant");
+  const qso=recentContext(history,"qso");assert.equal(qso.length,19);assert.equal(qso[0].role,"user");assert.equal(qso.at(-1).role,"user");assert.deepEqual(qso,rag);
 });

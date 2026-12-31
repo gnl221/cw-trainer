@@ -4,20 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>CW Trainer</title>
-<link rel="stylesheet" href="/static/style.css?v=0.7.1">
-<script src="/static/keyer.js?v=0.7.1" defer></script>
-<script src="/static/timing.js?v=0.7.1" defer></script>
-<script src="/static/trainer.js?v=0.7.1" defer></script>
-<script src="/static/invaders.js?v=0.7.1" defer></script>
-<script src="/static/victory.js?v=0.7.1" defer></script>
-<script src="/static/game-ui.js?v=0.7.1" defer></script>
-<script src="/static/free-send.js?v=0.7.1" defer></script>
-<script src="/static/paddle-test.js?v=0.7.1" defer></script>
-<script src="/static/river.js?v=0.7.1" defer></script>
-<script src="/static/maze.js?v=0.7.1" defer></script>
-<script src="/static/adventure-ui.js?v=0.7.1" defer></script>
-<script src="/static/conversation.js?v=0.7.1" defer></script>
-<script src="/static/practice-bot.js?v=0.7.1" defer></script>
+<link rel="stylesheet" href="/static/style.css?v=0.7.2">
+<script src="/static/keyer.js?v=0.7.2" defer></script>
+<script src="/static/timing.js?v=0.7.2" defer></script>
+<script src="/static/trainer.js?v=0.7.2" defer></script>
+<script src="/static/invaders.js?v=0.7.2" defer></script>
+<script src="/static/victory.js?v=0.7.2" defer></script>
+<script src="/static/game-ui.js?v=0.7.2" defer></script>
+<script src="/static/free-send.js?v=0.7.2" defer></script>
+<script src="/static/paddle-test.js?v=0.7.2" defer></script>
+<script src="/static/river.js?v=0.7.2" defer></script>
+<script src="/static/maze.js?v=0.7.2" defer></script>
+<script src="/static/adventure-ui.js?v=0.7.2" defer></script>
+<script src="/static/conversation.js?v=0.7.2" defer></script>
+<script src="/static/practice-bot.js?v=0.7.2" defer></script>
 </head>
 <body>
 <header class="topbar">
@@ -108,7 +108,7 @@
   </div>
   <p id="global-error" class="error" role="alert" hidden></p>
 </main>
-<footer>CW Trainer · v0.7.1 alpha · Koch progression inspired by VU2HRF</footer>
+<footer>CW Trainer · v0.7.2 alpha · Koch progression inspired by VU2HRF</footer>
 <dialog id="profile-dialog"><form id="dialog-form"><h2>Operator profile</h2><p>Enter a name to create a profile or open an existing one.</p><input id="dialog-name" maxlength="50" placeholder="Name or call sign" required aria-label="Profile name"><div class="dialog-actions"><button type="button" id="cancel-profile" class="secondary">Cancel</button><button class="primary">Open profile</button></div></form></dialog>
 <dialog class="stats-dialog" id="stats-dialog">
   <div class="panel-header"><h2 id="stats-heading">Profile statistics</h2><button id="close-stats" class="secondary">Close</button></div>
@@ -217,10 +217,10 @@
     <label>Word gap (dits)<input id="bot-word-gap" type="number" min="4" max="50" step="1" value="7"></label>
     <label>Automatic turn after (seconds)<input id="bot-turn-gap" type="number" min="2" max="60" value="4"></label>
     <label class="bot-check"><input id="bot-auto-turn" type="checkbox"> Auto-send completed message</label>
-    <label class="bot-check" id="bot-copy-label"><input id="bot-copy" type="checkbox"> Key back each QSO transmission (copy practice)</label>
+    <label class="bot-check" id="bot-copy-label"><input id="bot-copy" type="checkbox"> Copy each QSO transmission before replying</label>
     <label class="bot-check"><input id="bot-show" type="checkbox" checked> Show decoded conversation</label>
   </div>
-  <div class="bot-actions bot-session"><button id="bot-start" class="primary">Start session</button><button id="bot-stop" class="secondary danger" disabled>Stop session</button><button id="bot-download" class="secondary" disabled>Download log (.txt)</button><button id="bot-json" class="secondary" disabled>Timing log (.json)</button></div>
+  <div class="bot-actions bot-session"><button id="bot-start" class="primary">Start session</button><button id="bot-next-qso" class="primary" hidden>Next QSO</button><button id="bot-stop" class="secondary danger" disabled>Stop session</button><button id="bot-download" class="secondary" disabled>Download log (.txt)</button><button id="bot-json" class="secondary" disabled>Timing log (.json)</button></div>
   <div id="bot-status" role="status" class="game-status">Select or create a model connection.</div>
   <div id="bot-conversation" class="bot-transcript" role="log"></div>
   <div id="bot-hidden" hidden class="bot-hidden">Decoded text is hidden. Your session log still records it.</div>
