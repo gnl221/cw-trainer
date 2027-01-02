@@ -1,13 +1,14 @@
 import os
 import json
 import tempfile
+import string
 import unittest
 from pathlib import Path
 
 _tmp = tempfile.TemporaryDirectory()
 os.environ["CW_DB"] = str(Path(_tmp.name) / "test.sqlite3")
 from fastapi.testclient import TestClient
-from app import app, ORDER, MORSE, Settings, filtered_pool, MAX_LESSON, make_questions, db, summarize_answers, adaptive_weights, make_adaptive_questions
+from app import app, ORDER, MORSE, Settings, filtered_pool, MAX_LESSON, init_db, make_questions, db, summarize_answers, adaptive_weights, make_adaptive_questions
 
 class TrainerTests(unittest.TestCase):
     def setUp(self):
@@ -37,13 +38,52 @@ class TrainerTests(unittest.TestCase):
         return result
 
     def test_order_and_pools(self):
-        self.assertEqual(MAX_LESSON,37)
+        self.assertEqual(MAX_LESSON,39)
+        self.assertEqual(ORDER[:38],"MKRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D")
+        self.assertEqual(ORDER[38:],"6X")
+        self.assertEqual(len(ORDER),len(set(ORDER)))
+        self.assertEqual(set(ORDER),set(string.ascii_uppercase+string.digits+".,/?"))
         self.assertEqual(filtered_pool(1, Settings()),"MK")
         self.assertEqual(filtered_pool(12, Settings()),"MKRSUAPTLOWI.")
         self.assertEqual(len(filtered_pool(37, Settings())),14)
+        self.assertEqual(len(filtered_pool(39, Settings())),14)
+        self.assertTrue(filtered_pool(38, Settings()).endswith("6"))
+        self.assertTrue(filtered_pool(39, Settings()).endswith("6X"))
+        self.assertEqual(filtered_pool(39, Settings(scope="learned")),ORDER)
         self.assertTrue(all(c in MORSE for c in ORDER))
+        self.assertEqual(MORSE["6"],"-....")
+        self.assertEqual(MORSE["X"],"-..-")
         self.assertEqual(filtered_pool(1, Settings(scope="free", alphabet=False, symbols=False)),"0123456789")
+        self.assertEqual(filtered_pool(1, Settings(scope="free", alphabet=False, numbers=False)),".,/?=+-@")
         self.assertIn("X",filtered_pool(1, Settings(scope="free")))
+
+    def test_extend_old_course_without_resetting_progress(self):
+        # Model an old profile with one mastered mode and two unfinished modes.
+        with db() as con:
+            con.execute("UPDATE progress SET lesson=37 WHERE profile_id=? AND mode IN ('receive','send')",(self.pid,))
+            con.execute("UPDATE progress SET lesson=12 WHERE profile_id=? AND mode='follow'",(self.pid,))
+        self.complete("receive",self.start(lesson=37))
+        with db() as con:
+            con.execute("UPDATE progress SET lesson=37,mastered=1 WHERE profile_id=? AND mode='receive'",(self.pid,))
+        before=self.client.get(f"/api/profiles/{self.pid}").json()
+        init_db();init_db()
+        after=self.client.get(f"/api/profiles/{self.pid}").json()
+        self.assertEqual(after["progress"]["receive"],{"lesson":38,"mastered":0})
+        self.assertEqual(after["progress"]["send"],{"lesson":37,"mastered":0})
+        self.assertEqual(after["progress"]["follow"],{"lesson":12,"mastered":0})
+        for field in ("settings","stats","history","latest"):
+            self.assertEqual(before[field],after[field])
+        for mode,first in (("receive",38),("send",37)):
+            for lesson in range(first,40):
+                session=self.start(mode,lesson=lesson)
+                with db() as con:
+                    questions=json.loads(con.execute("SELECT questions FROM sessions WHERE id=?",(session["id"],)).fetchone()[0])
+                self.assertIn(ORDER[lesson],questions)
+                result=self.complete(mode,session)
+                self.assertTrue(result["advanced"])
+                self.assertEqual(result["profile"]["progress"][mode],{"lesson":min(lesson+1,39),"mastered":int(lesson==39)})
+        init_db()
+        self.assertEqual(self.client.get(f"/api/profiles/{self.pid}").json()["progress"]["receive"],{"lesson":39,"mastered":1})
 
     def test_receive_and_profile_persistence(self):
         s=self.start(auto_speed=True)

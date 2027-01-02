@@ -20,7 +20,8 @@ import bot
 
 BASE = Path(__file__).parent
 DB_PATH = Path(os.environ.get("CW_DB", str(BASE / "data" / "trainer.sqlite3")))
-ORDER = "MKRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D"
+ORDER = "MKRSUAPTLOWI.NJEF0Y,VG5/Q9ZH38B?427C1D6X"
+LEGACY_FINAL_LESSON = 37
 MORSE = dict(zip(string.ascii_uppercase, [
     ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---",
     "-.-", ".-..", "--", "-.", "---", ".--.", "--.-", ".-.", "...", "-",
@@ -164,6 +165,11 @@ def init_db():
             con.execute("ALTER TABLE bot_presets ADD COLUMN api_type TEXT NOT NULL DEFAULT 'auto'")
         if "token_budget" not in columns:
             con.execute("ALTER TABLE bot_presets ADD COLUMN token_budget INTEGER NOT NULL DEFAULT 1024")
+        # Operators who mastered the original 37 lessons have already passed D.
+        # Unlock 6 (lesson 38) without resetting stats or other mode progress.
+        # Only the old mastered state matches, so this is safe on every startup.
+        con.execute("UPDATE progress SET lesson=?, mastered=0 WHERE lesson=? AND mastered=1",
+                    (LEGACY_FINAL_LESSON + 1, LEGACY_FINAL_LESSON))
 
 
 def require_profile(con, pid):
@@ -323,7 +329,7 @@ def profile_data(con, pid):
             "progress": progress, "stats": stats, "latest": latest, "history": history}
 
 
-app = FastAPI(title="CW Trainer", version="0.7.2")
+app = FastAPI(title="CW Trainer", version="0.7.3")
 init_db()
 app.mount("/static", StaticFiles(directory=BASE / "static"), name="static")
 

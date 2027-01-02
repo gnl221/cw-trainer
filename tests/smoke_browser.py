@@ -18,6 +18,20 @@ with sync_playwright() as p:
     page.locator("#profile-form button").click()
     page.locator("#dashboard").wait_for(state="visible")
     morse = page.request.get(ROOT+"/api/course").json()["morse"]
+    # The original lesson labels stay in place; 6 and X follow D.
+    expect(page.locator("#lesson option")).to_have_count(39)
+    expect(page.locator('#lesson option[value="37"]')).to_have_text("Lesson 37 · +D")
+    expect(page.locator('#lesson option[value="38"]')).to_have_text("Lesson 38 · +6")
+    expect(page.locator('#lesson option[value="39"]')).to_have_text("Lesson 39 · +X")
+    expect(page.locator("#progress-metric")).to_have_text("1 / 39")
+    for lesson,char in ((38,"6"),(39,"X")):
+        page.locator("#lesson").select_option(str(lesson))
+        expect(page.locator("#characters .new")).to_have_text(char)
+    page.locator("#scope").select_option("learned")
+    expect(page.locator("#characters .character")).to_have_count(40)
+    page.locator("#scope").select_option("course")
+    page.locator("#lesson").select_option("1")
+
 
     def start(mode):
         page.locator(f'[data-mode="{mode}"]').click()

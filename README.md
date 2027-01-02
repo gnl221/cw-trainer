@@ -4,7 +4,7 @@ A self-hosted, keyboard- and USB-paddle-compatible Morse code trainer for amateu
 Built with Python, FastAPI, SQLite and browser-native JavaScript/Web Audio. No cloud
 service, sound-card server, external JavaScript service or account provider is required.
 
-**v0.7.2 alpha** — interactive single-station QSO practice with shorter transmissions.
+**v0.7.3 alpha** — complete alphabet and digits in the 39-lesson course.
 
 ## Features
 
@@ -45,10 +45,11 @@ keys such as brackets are good alternatives.
 ## Course
 
 The published 37 video titles in [VU2HRF's variation of the Koch method](https://www.youtube.com/playlist?list=PLFIhpOnB4DYXRKJwFFkTlidVilOdIEH_T)
-provide the character introduction sequence:
+provide the original character introduction sequence. CW Trainer adds 6 and X
+as lessons 38 and 39:
 
 ```
-M K R S U A P T L O W I . N J E F 0 Y , V G 5 / Q 9 Z H 3 8 B ? 4 2 7 C 1 D
+M K R S U A P T L O W I . N J E F 0 Y , V G 5 / Q 9 Z H 3 8 B ? 4 2 7 C 1 D 6 X
 ```
 
 This app implements the *character introduction order*, not a recreation of the videos.
@@ -61,9 +62,12 @@ randomized rather than copied from the videos.
 A full lesson session with all three categories enabled and at least 90% accuracy
 advances the selected mode's current lesson. Other lessons can be selected manually
 for practice without advancing it. Progress in one mode does not change another.
-Cumulative review, free practice and adaptive practice never advance the course. Free practice also
-includes X and 6, which are not listed in the 37 published lessons, plus common
-additional punctuation (= + - @). Auto-speed can apply to any passed non-adaptive session.
+Cumulative review, free practice and adaptive practice never advance the course.
+The 39 graded lessons now introduce every letter and digit, plus . , / ?.
+Free practice also includes the additional symbols (= + - @). Existing
+lesson numbers are unchanged; modes that mastered the old 37-lesson course
+resume at lesson 38 without losing statistics or history. Auto-speed can
+apply to any passed non-adaptive session.
 
 ## Quick start: Docker from source
 

@@ -120,7 +120,7 @@ function renderMetrics(){
     const p=profile.progress[m];text(m+"-level",p.mastered?"✓":"L"+pad(p.lesson));
   }
   const p=profile.progress[mode], stats=profile.stats[mode];
-  $("progress-metric").replaceChildren(document.createTextNode(p.mastered?"37":String(p.lesson)),Object.assign(document.createElement("small"),{textContent:" / "+course.max_lesson}));
+  $("progress-metric").replaceChildren(document.createTextNode(String(p.mastered?course.max_lesson:p.lesson)),Object.assign(document.createElement("small"),{textContent:" / "+course.max_lesson}));
   $("course-bar").style.width=((p.mastered?course.max_lesson:p.lesson-1)/course.max_lesson*100)+"%";
   text("accuracy-metric",pct(stats.correct,stats.attempts));text("attempts-metric",stats.attempts?stats.correct+" / "+stats.attempts+" correct":"No attempts yet");
   const answered=session?.answered||0,total=session?.total||Number($("rounds").value);
